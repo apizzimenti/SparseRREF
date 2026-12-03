@@ -1520,7 +1520,9 @@ namespace SparseRREF {
 			triangular_solver_2(mat, pivots, F, opt);
 	}
 
-
+	/**
+	 * @brief Base implementation.
+	 */
 	template <typename T, typename index_t>
 	std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref_forward(
 		sparse_mat_subview<T, index_t> submat,
@@ -1737,19 +1739,21 @@ namespace SparseRREF {
 				}
 				leftcols.resize(localcount);
 
-				bool print_once = opt->verbose && opt->print_step; // print at least once
+				bool print_once = true; // print at least once
 
 				localcount = 0;
-				while (done_count.load(std::memory_order_relaxed) < leftrows.size()) {
-					if (opt->abort) {
-						pool.purge();
-						pool.wait(); // the running tasks capture this frame's locals
-						return pivots;
-					}
+				if (print_once && opt->verbose) {
+					while (done_count.load(std::memory_order_relaxed) < leftrows.size()) {
+						if (opt->abort) {
+							pool.purge();
+							pool.wait(); // the running tasks capture this frame's locals
+							return pivots;
+						}
 
-					print_info(rank, done_count.load(std::memory_order_relaxed), print_once, oldpr);
-					// block until the pool makes progress instead of polling
-					pool.wait_for(progress_poll_interval);
+						print_info(rank, done_count.load(std::memory_order_relaxed), print_once, oldpr);
+						// block until the pool makes progress instead of polling
+						pool.wait_for(progress_poll_interval);
+					}
 				}
 				pool.wait();
 			}
@@ -1861,7 +1865,11 @@ namespace SparseRREF {
 		return pivots;
 	}
 
-
+	/**
+	 * @overload
+	 * @brief Creates a submatrix view and a schur_helper_buffer, then dispatches
+	 * 	to the base implementation.
+	 */
 	template <typename T, typename index_t>
 	std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref_forward(
 		sparse_mat_subview<T, index_t> submat,
@@ -1873,7 +1881,10 @@ namespace SparseRREF {
 		return sparse_mat_rref_forward<T, index_t>(submat, F, opt, g_helper);
 	}
 
-
+	/**
+	 * @overload
+	 * @brief Creates a submatrix view then dispatches to the base implementation.
+	 */
 	template <typename T, typename index_t>
 	auto sparse_mat_rref_forward(
 		sparse_mat<T, index_t>& mat,
@@ -1884,6 +1895,10 @@ namespace SparseRREF {
 		return sparse_mat_rref_forward<T, index_t>(sparse_mat_subview<T, index_t>(mat), F, opt, g_helper);
 	}
 
+	/**
+	 * @overload
+	 * @brief Creates a submatrix view, then dispatches to another overload.
+	 */
 	template <typename T, typename index_t>
 	auto sparse_mat_rref_forward(
 		sparse_mat<T, index_t>& mat,
@@ -1893,6 +1908,9 @@ namespace SparseRREF {
 		return sparse_mat_rref_forward<T, index_t>(sparse_mat_subview<T, index_t>(mat), F, opt);
 	}
 
+	/**
+	 * @brief Computes the pivot columns of `mat`. Base implementation.
+	 */
 	template <typename T, typename index_t>
 	std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref(
 		sparse_mat<T, index_t>& mat,
@@ -1905,7 +1923,7 @@ namespace SparseRREF {
 		if (opt->shrink_memory) {
 			opt->pool.detach_loop(0, mat.nrow, [&](auto i) {
 				mat[i].reserve(mat[i].nnz());
-				});
+			});
 			opt->pool.wait();
 		}
 
@@ -1923,7 +1941,11 @@ namespace SparseRREF {
 		return pivots;
 	}
 
-
+	/**
+	 * @overload
+	 * @brief Computes the pivot columns of `mat`; creates a schur_helper_buffer,
+	 * 	then dispatches to the base implementation.
+	 */
 	template <typename T, typename index_t>
 	std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref(
 		sparse_mat<T, index_t>& mat,
@@ -2217,6 +2239,15 @@ namespace SparseRREF {
 		}
 		std::erase_if(nonpivs, [](index_t i) { return i == sv; });
 		std::vector<index_t> nonpivs_ord(M.ncol, sv);
+
+		// Can parallelize.
+		// opt->pool.detach_loop(
+		// 	0, nonpivs.size(), [&](size_t i) {
+		// 		nonpivs_ord[nonpivs[i]] = (index_t)i;
+		// 		K[nonpivs[i]].push_back((index_t)i, m1);
+		// 	}
+		// );
+
 		for (size_t i = 0; i < nonpivs.size(); i++)
 			nonpivs_ord[nonpivs[i]] = (index_t)i;
 
