@@ -1480,17 +1480,19 @@ namespace SparseRREF {
 		auto& pool = opt->pool;
 		auto nthreads = pool.get_thread_count();
 
-		// TODO add block sizes here, compression probably isn't evenly distributed; we also know
-		// that the matrix is already sorted, so this step probably isn't necessary anyway
-		// pool.detach_loop(0, mat.nrow, [&](auto i) { mat[i].compress(); });
+		// If the user knows that the input matrix is already compressed (i.e.
+		// rows sorted and nonzeros removed), then we can skip the compression
+		// step.
+		if (opt->input_requires_compression) {
+			pool.detach_loop(0, mat.nrow, [&](auto i) { mat[i].compress(); });
+			pool.wait();
+		}
 
 		// store the pivots that have been used
 		// sv is not used
 		std::vector<index_t> rowpivs(mat.nrow, sv);
 		std::vector<std::vector<pivot_t<index_t>>> pivots;
 		std::vector<pivot_t<index_t>> n_pivots;
-
-		// pool.wait();
 
 		size_t now_nnz = mat.nnz();
 		double density = (double)now_nnz / (mat.nrow * mat.ncol);

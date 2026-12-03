@@ -257,6 +257,8 @@ namespace SparseRREF {
 		int print_step = 100;
 		std::function<int64_t(int64_t)> col_weight = [](int64_t i) { return i; };
 		thread_pool pool = thread_pool(1); // default: thread pool with 1 thread
+
+		bool input_requires_compression = true;
 	};
 	using rref_option_t = rref_option[1];
 
