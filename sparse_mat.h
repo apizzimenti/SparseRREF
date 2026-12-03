@@ -1570,8 +1570,12 @@ namespace SparseRREF {
 
 			// case 1 is to use the right search method
 			switch (method) {
-			case 1: ps = pivots_search_right(mat, leftrows, opt->col_weight); break;
-			default: ps = pivots_search(mat, tranmat_vec, leftrows, leftcols, opt->col_weight); break;
+				case 1:
+					ps = pivots_search_right(mat, leftrows, opt->col_weight);
+					break;
+				default:
+					ps = pivots_search(mat, tranmat_vec, leftrows, leftcols, opt->col_weight);
+					break;
 			}
 
 			if (ps.size() == 0)
@@ -1633,16 +1637,23 @@ namespace SparseRREF {
 
 			if (method == 1) {
 				std::atomic<size_t> done_count = 0;
-				pool.detach_blocks<size_t>(0, leftrows.size(), [&](const size_t s, const size_t e) {
-					auto id = thread_id();
-					schur_helper<T, index_t> helper(g_helper, id);
-					for (size_t i = s; i < e; i++) {
-						schur_complete_func(mat, leftrows[i], n_pivots, F, helper);
-						done_count++;
-						if (opt->abort)
-							break;
-					}
-					}, (leftrows.size() < 20 * nthreads ? 0 : leftrows.size() / 10));
+				pool.detach_blocks<size_t>(
+					0, leftrows.size(),
+					[&](const size_t s, const size_t e) {
+						auto id = thread_id();
+						
+						// TODO is it necessary to create these helpers every time?
+						schur_helper<T, index_t> helper(g_helper, id);
+						// TODO possibly better blocking
+						for (size_t i = s; i < e; i++) {
+							schur_complete_func(mat, leftrows[i], n_pivots, F, helper);
+							done_count++;
+							if (opt->abort)
+								break;
+						}
+					},
+					(leftrows.size() < 20 * nthreads ? 0 : leftrows.size() / 10)
+				);
 
 				// remove used cols
 				size_t localcount = 0;
@@ -1660,17 +1671,17 @@ namespace SparseRREF {
 				bool print_once = true; // print at least once
 
 				localcount = 0;
-				while (done_count.load(std::memory_order_relaxed) < leftrows.size()) {
-					if (opt->abort) {
-						pool.purge();
-						pool.wait(); // the running tasks capture this frame's locals
-						return pivots;
-					}
+				// while (done_count.load(std::memory_order_relaxed) < leftrows.size()) {
+				// 	if (opt->abort) {
+				// 		pool.purge();
+				// 		pool.wait(); // the running tasks capture this frame's locals
+				// 		return pivots;
+				// 	}
 
-					print_info(rank, done_count.load(std::memory_order_relaxed), print_once, oldpr);
-					// block until the pool makes progress instead of polling
-					pool.wait_for(progress_poll_interval);
-				}
+				// 	print_info(rank, done_count.load(std::memory_order_relaxed), print_once, oldpr);
+				// 	// block until the pool makes progress instead of polling
+				// 	pool.wait_for(progress_poll_interval);
+				// }
 				pool.wait();
 			}
 			else {
