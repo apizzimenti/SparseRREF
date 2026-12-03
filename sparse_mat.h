@@ -879,7 +879,20 @@ namespace SparseRREF {
 		std::vector<std::vector<index_t>> add_lists;
 		std::vector<std::vector<index_t>> remove_lists;
 
+		// Default constructor so we don't have to initialize at first
+		schur_helper_buffer() = default;
+
 		schur_helper_buffer(size_t nthreads_, size_t ncol_) : nthreads(nthreads_), ncol(ncol_) {
+			cache_densed_mat = std::vector<T>(nthreads * ncol);
+			nonzero_cs = std::vector<nonzero_cols>(nthreads, nonzero_cols(ncol));
+			add_lists = std::vector<std::vector<index_t>>(nthreads);
+			remove_lists = std::vector<std::vector<index_t>>(nthreads);
+		}
+
+		void alloc(size_t nthreads_, size_t ncol_) {
+			nthreads = nthreads_;
+			ncol = ncol_;
+
 			cache_densed_mat = std::vector<T>(nthreads * ncol);
 			nonzero_cs = std::vector<nonzero_cols>(nthreads, nonzero_cols(ncol));
 			add_lists = std::vector<std::vector<index_t>>(nthreads);
@@ -1461,17 +1474,6 @@ namespace SparseRREF {
 	std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref_forward(
 		sparse_mat_subview<T, index_t> submat,
 		const field_t& F,
-		rref_option_t opt
-	) {
-		sparse_mat<T, index_t>& mat = submat.get_mat();
-		schur_helper_buffer<T, index_t> g_helper(opt->pool.get_thread_count(), mat.ncol);
-		return sparse_mat_rref_forward<T, index_t>(submat, F, opt, g_helper);
-	}
-
-	template <typename T, typename index_t>
-	std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref_forward(
-		sparse_mat_subview<T, index_t> submat,
-		const field_t& F,
 		rref_option_t opt,
 		schur_helper_buffer<T, index_t>& g_helper
 	) {
@@ -1810,16 +1812,47 @@ namespace SparseRREF {
 		return pivots;
 	}
 
+
 	template <typename T, typename index_t>
-	auto sparse_mat_rref_forward(sparse_mat<T, index_t>& mat, const field_t& F, rref_option_t opt) {
+	std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref_forward(
+		sparse_mat_subview<T, index_t> submat,
+		const field_t& F,
+		rref_option_t opt
+	) {
+		sparse_mat<T, index_t>& mat = submat.get_mat();
+		schur_helper_buffer<T, index_t> g_helper(opt->pool.get_thread_count(), mat.ncol);
+		return sparse_mat_rref_forward<T, index_t>(submat, F, opt, g_helper);
+	}
+
+
+	template <typename T, typename index_t>
+	auto sparse_mat_rref_forward(
+		sparse_mat<T, index_t>& mat,
+		const field_t& F,
+		rref_option_t opt,
+		schur_helper_buffer<T, index_t>& g_helper
+	) {
+		return sparse_mat_rref_forward<T, index_t>(sparse_mat_subview<T, index_t>(mat), F, opt, g_helper);
+	}
+
+	template <typename T, typename index_t>
+	auto sparse_mat_rref_forward(
+		sparse_mat<T, index_t>& mat,
+		const field_t& F,
+		rref_option_t opt
+	) {
 		return sparse_mat_rref_forward<T, index_t>(sparse_mat_subview<T, index_t>(mat), F, opt);
 	}
 
 	template <typename T, typename index_t>
-	std::vector<std::vector<pivot_t<index_t>>>
-		sparse_mat_rref(sparse_mat<T, index_t>& mat, const field_t& F, rref_option_t opt) {
+	std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref(
+		sparse_mat<T, index_t>& mat,
+		const field_t& F,
+		rref_option_t opt,
+		schur_helper_buffer<T, index_t>& g_helper
+	) {
 
-		auto pivots = sparse_mat_rref_forward(mat, F, opt);
+		auto pivots = sparse_mat_rref_forward(mat, F, opt, g_helper);
 
 		if (opt->shrink_memory) {
 			opt->pool.detach_loop(0, mat.nrow, [&](auto i) {
@@ -1839,6 +1872,36 @@ namespace SparseRREF {
 		}
 
 		return pivots;
+	}
+
+
+	template <typename T, typename index_t>
+	std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref(
+		sparse_mat<T, index_t>& mat,
+		const field_t& F,
+		rref_option_t opt
+	) {
+		schur_helper_buffer<T, index_t> g_helper(opt->pool.get_thread_count(), mat.ncol);
+		return sparse_mat_rref(mat, F, opt, g_helper);
+
+		// if (opt->shrink_memory) {
+		// 	opt->pool.detach_loop(0, mat.nrow, [&](auto i) {
+		// 		mat[i].reserve(mat[i].nnz());
+		// 		});
+		// 	opt->pool.wait();
+		// }
+
+		// if (opt->abort)
+		// 	return pivots;
+
+		// if (opt->is_back_sub) {
+		// 	if (opt->verbose)
+		// 		progress_message(opt, "\n>> Reverse solving: \n");
+		// 	// triangular_solver(mat, pivots, F, opt, -1);
+		// 	triangular_solver_2(mat, pivots, F, opt);
+		// }
+
+		// return pivots;
 	}
 
 	template <typename index_t>
