@@ -474,10 +474,14 @@ namespace SparseRREF {
 	// lower solver : ordering = 1
 	// tranmat in this version is precomputed
 	template <typename T, typename index_t>
-	void triangular_solver(sparse_mat<T, index_t>& mat,
+	void triangular_solver(
+		sparse_mat<T, index_t>& mat,
 		const pivot_transpose_t<index_t>& tranmat,
 		const std::vector<pivot_t<index_t>>& pivots,
-		const field_t& F, rref_option_t opt, int ordering) {
+		const field_t& F,
+		rref_option_t opt,
+		int ordering
+	) {
 		bool verbose = opt->verbose;
 		// a non-positive print_step would be an undefined modulo below; take it as
 		// "print every row", which is what the other progress sites do
@@ -1097,12 +1101,17 @@ namespace SparseRREF {
 	// mark array instead of an unordered_set. Same batches, same order, same Schur updates:
 	// the result is identical.
 	template <typename T, typename index_t>
-	void triangular_solver_2_rec(sparse_mat<T, index_t>& mat,
+	void triangular_solver_2_rec(
+		sparse_mat<T, index_t>& mat,
 		const pivot_transpose_t<index_t>& tranmat,
 		const std::vector<pivot_t<index_t>>& all_pivots,
 		const field_t& F, rref_option_t opt,
-		schur_helper_buffer<T, index_t>& g_helper, size_t n_split, size_t rank, size_t& process,
-		triangular_progress_t& tprogress) {
+		schur_helper_buffer<T, index_t>& g_helper,
+		size_t n_split,
+		size_t rank,
+		size_t& process,
+		triangular_progress_t& tprogress
+	) {
 
 		const size_t printstep = opt->print_step > 0 ? (size_t)opt->print_step : 1;
 		bool verbose = opt->verbose;
@@ -1143,16 +1152,20 @@ namespace SparseRREF {
 			auto schur_complete_func = schur_strategy<T, index_t>(density);
 
 			std::atomic<size_t> cc = 0;
-			pool.detach_blocks<size_t>(0, leftrows.size(), [&](const size_t s, const size_t e) {
-				auto id = SparseRREF::thread_id();
-				schur_helper<T, index_t> helper(g_helper, id);
-				for (size_t i = s; i < e; i++) {
-					if (opt->abort)
-						return;
-					schur_complete_func(mat, leftrows[i], sub_pivots, F, helper);
-					cc++;
-				}
-				}, ((n_split < 20 * pool.get_thread_count()) ? 0 : leftrows.size() / 10));
+			pool.detach_blocks<size_t>(
+				0, leftrows.size(), 
+				[&](const size_t s, const size_t e) {
+					auto id = SparseRREF::thread_id();
+					schur_helper<T, index_t> helper(g_helper, id);
+					for (size_t i = s; i < e; i++) {
+						if (opt->abort)
+							return;
+						schur_complete_func(mat, leftrows[i], sub_pivots, F, helper);
+						cc++;
+					}
+				},
+				((n_split < 20 * pool.get_thread_count()) ? 0 : leftrows.size() / 10)
+			);
 
 			if (verbose) {
 				while (cc.load(std::memory_order_relaxed) < leftrows.size()) {
@@ -1200,13 +1213,18 @@ namespace SparseRREF {
 	}
 
 	template <typename T, typename index_t>
-	void triangular_solver_2(sparse_mat<T, index_t>& mat, std::vector<pivot_t<index_t>>& pivots,
-		const field_t& F, rref_option_t opt) {
+	void triangular_solver_2(
+		sparse_mat<T, index_t>& mat,
+		std::vector<pivot_t<index_t>>& pivots,
+		const field_t& F,
+		rref_option_t opt,
+		schur_helper_buffer<T, index_t>& g_helper
+	) {
 
 		auto& pool = opt->pool;
 		// prepare the tmp array
 		auto nthreads = pool.get_thread_count();
-		schur_helper_buffer<T, index_t> g_helper(nthreads, mat.ncol);
+		// schur_helper_buffer<T, index_t> g_helper(nthreads, mat.ncol);
 
 		if (opt->abort)
 			return;
@@ -1242,16 +1260,49 @@ namespace SparseRREF {
 	}
 
 	template <typename T, typename index_t>
-	void triangular_solver_2(sparse_mat<T, index_t>& mat,
+	void triangular_solver_2(
+		sparse_mat<T, index_t>& mat,
+		std::vector<pivot_t<index_t>>& pivots,
+		const field_t& F,
+		rref_option_t opt
+	) {
+		schur_helper_buffer<T,index_t> g_helper(opt->pool.get_thread_count(), mat.ncol);
+		triangular_solver_2<T,index_t>(mat, pivots, F, opt, g_helper);
+	}
+
+	template <typename T, typename index_t>
+	void triangular_solver_2(
+		sparse_mat<T, index_t>& mat,
 		const std::vector<std::vector<pivot_t<index_t>>>& pivots,
-		const field_t& F, rref_option_t opt) {
+		const field_t& F,
+		rref_option_t opt,
+		schur_helper_buffer<T, index_t>& g_helper
+	) {
 
 		std::vector<pivot_t<index_t>> n_pivots;
 		// the first pivot is the row with only one nonzero value, so there is no need to do the elimination
 		for (size_t i = 1; i < pivots.size(); i++)
 			n_pivots.insert(n_pivots.end(), pivots[i].begin(), pivots[i].end());
 
-		triangular_solver_2(mat, n_pivots, F, opt);
+		// Is passed a helper, so calls the base implementation directly
+		triangular_solver_2<T,index_t>(mat, n_pivots, F, opt, g_helper);
+	}
+
+	template <typename T, typename index_t>
+	void triangular_solver_2(
+		sparse_mat<T, index_t>& mat,
+		const std::vector<std::vector<pivot_t<index_t>>>& pivots,
+		const field_t& F,
+		rref_option_t opt
+	) {
+
+		std::vector<pivot_t<index_t>> n_pivots;
+		// the first pivot is the row with only one nonzero value, so there is no need to do the elimination
+		for (size_t i = 1; i < pivots.size(); i++)
+			n_pivots.insert(n_pivots.end(), pivots[i].begin(), pivots[i].end());
+
+		// Is *not* passed a helper, so goes through an overload that creates one
+		triangular_solver_2<T,index_t>(mat, n_pivots, F, opt);
 	}
 
 	template <typename T, typename index_t>
@@ -1486,7 +1537,7 @@ namespace SparseRREF {
 		auto nthreads = pool.get_thread_count();
 
 		// If the user knows that the input matrix is already compressed (i.e.
-		// rows sorted and nonzeros removed), then we can skip the compression
+		// row indices sorted and nonzeros removed), then we can skip the compression
 		// step.
 		if (opt->input_requires_compression) {
 			pool.detach_loop(0, mat.nrow, [&](auto i) { mat[i].compress(); });
@@ -1502,7 +1553,6 @@ namespace SparseRREF {
 		size_t now_nnz = mat.nnz();
 		double density = (double)now_nnz / (mat.nrow * mat.ncol);
 
-		// TODO can specify this ahead-of-time?
 		auto schur_complete_func = schur_strategy<T, index_t>(density);
 
 		if (opt->abort)
@@ -1662,7 +1712,6 @@ namespace SparseRREF {
 					[&](const size_t s, const size_t e) {
 						auto id = thread_id();
 						
-						// TODO is it necessary to create these helpers every time?
 						schur_helper<T, index_t> helper(g_helper, id);
 						// TODO possibly better blocking
 						for (size_t i = s; i < e; i++) {
@@ -1688,20 +1737,20 @@ namespace SparseRREF {
 				}
 				leftcols.resize(localcount);
 
-				bool print_once = true; // print at least once
+				bool print_once = opt->verbose && opt->print_step; // print at least once
 
 				localcount = 0;
-				// while (done_count.load(std::memory_order_relaxed) < leftrows.size()) {
-				// 	if (opt->abort) {
-				// 		pool.purge();
-				// 		pool.wait(); // the running tasks capture this frame's locals
-				// 		return pivots;
-				// 	}
+				while (done_count.load(std::memory_order_relaxed) < leftrows.size()) {
+					if (opt->abort) {
+						pool.purge();
+						pool.wait(); // the running tasks capture this frame's locals
+						return pivots;
+					}
 
-				// 	print_info(rank, done_count.load(std::memory_order_relaxed), print_once, oldpr);
-				// 	// block until the pool makes progress instead of polling
-				// 	pool.wait_for(progress_poll_interval);
-				// }
+					print_info(rank, done_count.load(std::memory_order_relaxed), print_once, oldpr);
+					// block until the pool makes progress instead of polling
+					pool.wait_for(progress_poll_interval);
+				}
 				pool.wait();
 			}
 			else {
@@ -1851,7 +1900,6 @@ namespace SparseRREF {
 		rref_option_t opt,
 		schur_helper_buffer<T, index_t>& g_helper
 	) {
-
 		auto pivots = sparse_mat_rref_forward(mat, F, opt, g_helper);
 
 		if (opt->shrink_memory) {
@@ -1868,7 +1916,8 @@ namespace SparseRREF {
 			if (opt->verbose)
 				progress_message(opt, "\n>> Reverse solving: \n");
 			// triangular_solver(mat, pivots, F, opt, -1);
-			triangular_solver_2(mat, pivots, F, opt);
+			// triangular_solver_2(mat, pivots, F, opt)
+			triangular_solver_2(mat, pivots, F, opt, g_helper);
 		}
 
 		return pivots;
