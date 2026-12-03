@@ -1456,9 +1456,22 @@ namespace SparseRREF {
 			triangular_solver_2(mat, pivots, F, opt);
 	}
 
+
+	// template <typename T, typename index_t>
+	// std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref_forward(
+	// 	sparse_mat_subview<T, index_t> submat,
+	// 	const field_t& F,
+	// 	rref_option_t opt
+	// ) {
+
+	// }
+
 	template <typename T, typename index_t>
-	std::vector<std::vector<pivot_t<index_t>>>
-		sparse_mat_rref_forward(sparse_mat_subview<T, index_t> submat, const field_t& F, rref_option_t opt) {
+	std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref_forward(
+		sparse_mat_subview<T, index_t> submat,
+		const field_t& F,
+		rref_option_t opt
+	) {
 		// first canonicalize, sort and compress the matrix
 
 		sparse_mat<T, index_t>& mat = submat.get_mat();
@@ -1469,7 +1482,7 @@ namespace SparseRREF {
 
 		// TODO add block sizes here, compression probably isn't evenly distributed; we also know
 		// that the matrix is already sorted, so this step probably isn't necessary anyway
-		pool.detach_loop(0, mat.nrow, [&](auto i) { mat[i].compress(); });
+		// pool.detach_loop(0, mat.nrow, [&](auto i) { mat[i].compress(); });
 
 		// store the pivots that have been used
 		// sv is not used
@@ -1477,7 +1490,7 @@ namespace SparseRREF {
 		std::vector<std::vector<pivot_t<index_t>>> pivots;
 		std::vector<pivot_t<index_t>> n_pivots;
 
-		pool.wait();
+		// pool.wait();
 
 		size_t now_nnz = mat.nnz();
 		double density = (double)now_nnz / (mat.nrow * mat.ncol);
