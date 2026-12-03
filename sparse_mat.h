@@ -2209,8 +2209,11 @@ namespace SparseRREF {
 	// The kernel is read off the RREF, not off the original matrix: the pivot
 	// submatrix must be fully diagonal
 	template <typename T, typename index_t>
-	sparse_mat<T, index_t> sparse_mat_rref_kernel(const sparse_mat<T, index_t>& M,
-		const std::vector<pivot_t<index_t>>& pivots, const field_t& F, rref_option_t opt) {
+	sparse_mat<T, index_t> sparse_mat_rref_kernel(
+		const sparse_mat<T, index_t>& M,
+		const std::vector<pivot_t<index_t>>& pivots,
+		const field_t& F, rref_option_t opt
+	) {
 
 		auto rank = pivots.size();
 
@@ -2241,24 +2244,45 @@ namespace SparseRREF {
 		std::vector<index_t> nonpivs_ord(M.ncol, sv);
 
 		// Can parallelize.
-		// opt->pool.detach_loop(
-		// 	0, nonpivs.size(), [&](size_t i) {
-		// 		nonpivs_ord[nonpivs[i]] = (index_t)i;
-		// 		K[nonpivs[i]].push_back((index_t)i, m1);
-		// 	}
-		// );
+		opt->pool.detach_blocks(
+			0, nonpivs.size(),
+			[&](size_t start, size_t end) {
+				for (size_t i = start; i < end; i++) {
+					nonpivs_ord[nonpivs[i]] = (index_t)i;
+					K[nonpivs[i]].push_back((index_t)i, m1);
+				}
+			},
+			(nonpivs.size() < 20 * opt->pool.get_thread_count()) ? 0 : nonpivs.size() / 10
+		);
+		opt->pool.wait();
 
-		for (size_t i = 0; i < nonpivs.size(); i++)
-			nonpivs_ord[nonpivs[i]] = (index_t)i;
+		// for (size_t i = 0; i < nonpivs.size(); i++)
+		// 	nonpivs_ord[nonpivs[i]] = (index_t)i;
 
-		for (size_t i = 0; i < nonpivs.size(); i++) {
-			K[nonpivs[i]].push_back((index_t)i, m1);
-		}
+		// for (size_t i = 0; i < nonpivs.size(); i++) {
+		// 	K[nonpivs[i]].push_back((index_t)i, m1);
+		// }
 
-		for (auto [r, c] : pivots) {
-			for (size_t j = 0; j < K[c].nnz(); j++)
-				K[c](j) = nonpivs_ord[K[c](j)];
-		}
+		// Can parallelize this too; not sure how much overhead is involved here
+		// though.
+		opt->pool.detach_blocks(
+			0, pivots.size(),
+			[&](size_t start, size_t end) {
+				for (size_t i = start; i < end; i++) {
+					index_t r = pivots[i].r, c = pivots[i].c;
+
+					for (size_t j = 0; j < K[c].nnz(); j++) {
+						K[c](j) = nonpivs_ord[K[c](j)];
+					}
+				}
+			},
+			(pivots.size() < 20 * opt->pool.get_thread_count()) ? 0 : pivots.size() / 10
+		);
+		opt->pool.wait();
+		// for (auto [r, c] : pivots) {
+		// 	for (size_t j = 0; j < K[c].nnz(); j++)
+		// 		K[c](j) = nonpivs_ord[K[c](j)];
+		// }
 
 		return K;
 	}
