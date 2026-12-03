@@ -60,7 +60,7 @@ namespace SparseRREF {
 			if (is_changed) {
 				mat[i].canonicalize();
 			}
-			});
+		});
 
 		for (auto [a, b] : pivlist)
 			donelist[a] = b;
@@ -1467,6 +1467,8 @@ namespace SparseRREF {
 		auto& pool = opt->pool;
 		auto nthreads = pool.get_thread_count();
 
+		// TODO add block sizes here, compression probably isn't evenly distributed; we also know
+		// that the matrix is already sorted, so this step probably isn't necessary anyway
 		pool.detach_loop(0, mat.nrow, [&](auto i) { mat[i].compress(); });
 
 		// store the pivots that have been used
@@ -1479,6 +1481,8 @@ namespace SparseRREF {
 
 		size_t now_nnz = mat.nnz();
 		double density = (double)now_nnz / (mat.nrow * mat.ncol);
+
+		// TODO can specify this ahead-of-time?
 		auto schur_complete_func = schur_strategy<T, index_t>(density);
 
 		if (opt->abort)
@@ -1580,12 +1584,13 @@ namespace SparseRREF {
 			}
 			pivots.push_back(n_pivots);
 
+			// TODO blocking
 			pool.detach_loop(0, n_pivots.size(), [&](size_t i) {
 				auto [r, c] = n_pivots[i];
 				T scalar = scalar_inv(*mat.find(r, c), F);
 				sparse_vec_rescale(mat[r], scalar, F);
 				mat[r].reserve(mat[r].nnz());
-				});
+			});
 
 			size_t n_leftrows = 0;
 			for (size_t i = 0; i < leftrows.size(); i++) {
