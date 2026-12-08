@@ -947,7 +947,7 @@ namespace SparseRREF {
 		void add(const size_t ind) { buffer[ind % buffer_size]++; }
 		void remove(const size_t ind) { buffer[ind % buffer_size]--; }
 	};
-
+	
 	// make sure nonzero_c and tmpvec are cleared before calling this function
 	// after this function, nonzero_c and tmpvec are also cleared
 	// the pivots must have distinct rows and distinct columns, none of them row k: a column given twice
