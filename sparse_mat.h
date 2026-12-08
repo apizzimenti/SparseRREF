@@ -954,9 +954,13 @@ namespace SparseRREF {
 	// would be inserted into and erased from the set twice, which desynchronises its count
 	template <typename T, typename index_t, typename Filter = no_pivot_filter>
 		requires (!std::is_same_v<T, bool>)
-	void schur_complete(sparse_mat<T, index_t>& mat, size_t k,
+	void schur_complete(
+		sparse_mat<T, index_t>& mat,
+		size_t k,
 		const std::vector<pivot_t<index_t>>& pivots,
-		const field_t& F, schur_helper<T, index_t>& helper) {
+		const field_t& F,
+		schur_helper<T, index_t>& helper
+	) {
 
 		if (mat[k].nnz() == 0)
 			return;
@@ -1164,8 +1168,10 @@ namespace SparseRREF {
 						cc++;
 					}
 				},
-				((n_split < 20 * pool.get_thread_count()) ? 0 : leftrows.size() / 10)
+				((n_split < 20 * pool.get_thread_count()) ? 0 : 3*pool.get_thread_count()+1)
 			);
+			// doesn't this split into (either) one thread/iteration or one thread/10% of
+			// the rows? that can't possibly use all the threads
 
 			if (verbose) {
 				while (cc.load(std::memory_order_relaxed) < leftrows.size()) {
@@ -1363,7 +1369,7 @@ namespace SparseRREF {
 					if (opt->abort)
 						return;
 				}
-				}, ((leftrows.size() < 20 * nthreads) ? 0 : leftrows.size() / 10));
+				}, ((leftrows.size() < 20 * nthreads) ? 0 : 3*pool.get_thread_count()+1));
 
 			pool.wait();
 		}
@@ -1482,7 +1488,7 @@ namespace SparseRREF {
 					if (opt->abort)
 						return;
 				}
-				}, ((leftrows.size() < 20 * nthreads) ? 0 : leftrows.size() / 10));
+				}, ((leftrows.size() < 20 * nthreads) ? 0 : 3*pool.get_thread_count()+1));
 
 			if (opt->verbose) {
 				auto cn = clocknow();
@@ -1723,7 +1729,7 @@ namespace SparseRREF {
 								break;
 						}
 					},
-					(leftrows.size() < 20 * nthreads ? 0 : leftrows.size() / 10)
+					(leftrows.size() < 20 * nthreads ? 0 : 3*pool.get_thread_count()+1)
 				);
 
 				// remove used cols
@@ -1768,7 +1774,7 @@ namespace SparseRREF {
 						if (opt->abort)
 							break;
 					}
-					}, (leftrows.size() < 20 * nthreads ? 0 : leftrows.size() / 10));
+					}, (leftrows.size() < 20 * nthreads ? 0 : 3*pool.get_thread_count()+1));
 
 				// remove used cols
 				std::atomic<size_t> localcount = 0;
@@ -1809,7 +1815,7 @@ namespace SparseRREF {
 								tranmat_vec[id][col].push_back(row, true);
 							}
 							localcount++;
-							}, (newleftrows.size() < 20 * nthreads ? 0 : newleftrows.size() / 10));
+							}, (newleftrows.size() < 20 * nthreads ? 0 : 3*pool.get_thread_count()+1));
 
 						if (opt->verbose) {
 							while (localcount.load(std::memory_order_relaxed) < leftrows.size() && !(opt->abort)) {
