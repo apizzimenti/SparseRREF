@@ -2301,15 +2301,16 @@ namespace SparseRREF {
 		sparse_mat<T, index_t> K(M.ncol, M.ncol - rank);
 
 		auto nonpivs = perm_init((index_t)M.ncol);
-
-		for (auto [r, c] : pivots) {
-			K[c] = M[r];
-			*K[c].find(c) = (T)0;
-			K[c].canonicalize();
-			nonpivs[c] = sv;
-		}
-		std::erase_if(nonpivs, [](index_t i) { return i == sv; });
 		std::vector<index_t> nonpivs_ord(M.ncol, sv);
+
+		// for (auto [r, c] : pivots) {
+		// 	K[c] = M[r];
+		// 	*K[c].find(c) = (T)0;
+		// 	K[c].canonicalize();
+		// 	nonpivs[c] = sv;
+		// }
+		// std::erase_if(nonpivs, [](index_t i) { return i == sv; });
+		// std::vector<index_t> nonpivs_ord(M.ncol, sv);
 
 		// // OPT: can parallelize this loop further? Again splits the loop into
 		// // quite a big number of blocks.
@@ -2351,6 +2352,23 @@ namespace SparseRREF {
 
 		#pragma omp parallel
 		{
+			#pragma omp for
+			for (int i=0; i < pivots.size(); i++) {
+				auto& r = pivots[i].r;
+				auto& c = pivots[i].c;
+
+				K[c] = M[r];
+				*K[c].find(c) = (T)0;
+				K[c].canonicalize();
+				nonpivs[c] = sv;
+			}
+
+			#pragma omp single
+			{
+				std::erase_if(nonpivs, [](index_t i) { return i == sv; });
+			}
+
+		
 			#pragma omp for schedule(static)
 			for (int i=0; i < nonpivs.size(); i++) {
 				nonpivs_ord[nonpivs[i]] = (index_t)i;
