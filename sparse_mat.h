@@ -973,7 +973,7 @@ namespace SparseRREF {
 		auto& remove_list = *helper.remove_list;
 
 		Filter filter;
-		for (auto [ind, val] : mat[k]) {
+		for (const auto& [ind, val] : mat[k]) {
 			nonzero_c.insert(ind);
 			tmpvec[ind] = val;
 			filter.add(ind);
@@ -981,7 +981,7 @@ namespace SparseRREF {
 
 		ulong e_pr;
 		auto pp = F.get_prime();
-		for (auto [r, c] : pivots) {
+		for (const auto& [r, c] : pivots) {
 			if (filter.absent(c) || !nonzero_c.test(c))
 				continue;
 
@@ -993,8 +993,7 @@ namespace SparseRREF {
 				e_pr = n_mulmod_precomp_shoup(entry, pp);
 			}
 
-
-			for (auto [ind, val] : mat[r]) {
+			for (const auto& [ind, val] : mat[r]) {
 				bool old_c = tmpvec[ind] == 0;
 				if constexpr (std::is_same_v<T, ulong>) {
 					tmpvec[ind] = _nmod_sub(tmpvec[ind],
@@ -1673,14 +1672,19 @@ namespace SparseRREF {
 			}
 			pivots.push_back(n_pivots);
 
-			// TODO: what does this loop do? Can it be optimized at all? It doesn't
-			// really show up in the overhead at all.
-			pool.detach_loop(0, n_pivots.size(), [&](size_t i) {
-				auto [r, c] = n_pivots[i];
-				T scalar = scalar_inv(*mat.find(r, c), F);
-				sparse_vec_rescale(mat[r], scalar, F);
-				mat[r].reserve(mat[r].nnz());
-			});
+			// TODO: what does this loop do? Can it be optimized at all?
+			pool.detach_blocks<size_t>(
+				0, n_pivots.size(),
+				[&](const size_t s, const size_t e) {
+					for (size_t i=s; i < e; i++) {
+						auto [r, c] = n_pivots[i];
+						T scalar = scalar_inv(*mat.find(r, c), F);
+						sparse_vec_rescale(mat[r], scalar, F);
+						mat[r].reserve(mat[r].nnz());
+					};
+				},
+				(leftrows.size() < 20 * nthreads ? 0 : 2*nthreads+1)
+			);
 
 			size_t n_leftrows = 0;
 			for (size_t i = 0; i < leftrows.size(); i++) {
@@ -1746,7 +1750,7 @@ namespace SparseRREF {
 					#include <omp.h>
 				#endif
 
-				// Is this the loop we should be parallelizing?
+				// Is this the loop we should be parallelizing? Probably.
 				#pragma omp parallel for schedule(guided)
 				for (int t=0; t < leftrows.size(); t++) {
 					auto tid = omp_get_thread_num();
