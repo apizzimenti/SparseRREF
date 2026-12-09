@@ -1749,41 +1749,47 @@ namespace SparseRREF {
 								break;
 						}
 					},
-					(leftrows.size() < 20 * nthreads ? 1 : 2*pool.get_thread_count()+1)
+					(leftrows.size() < 20 * nthreads ? 0 : 2*pool.get_thread_count()+1)
 				);
 
 				// remove used cols
-				size_t localcount = 0;
-				tmp_set.clear();
-				for (auto [r, c] : ps)
-					tmp_set.insert(c);
-				for (auto c : leftcols) {
-					if (!tmp_set.test(c)) {
-						leftcols[localcount] = c;
-						localcount++;
-					}
-				}
-				leftcols.resize(localcount);
+				// OPT: is this necessary? what does this do?
 
 				bool print_once = true; // print at least once
 
-				localcount = 0;
 				if (print_once && opt->verbose) {
-					while (done_count.load(std::memory_order_relaxed) < leftrows.size()) {
-						if (opt->abort) {
-							pool.purge();
-							pool.wait(); // the running tasks capture this frame's locals
-							return pivots;
+					size_t localcount = 0;
+					tmp_set.clear();
+					for (auto [r, c] : ps)
+						tmp_set.insert(c);
+					for (auto c : leftcols) {
+						if (!tmp_set.test(c)) {
+							leftcols[localcount] = c;
+							localcount++;
 						}
+					}
+					leftcols.resize(localcount);
 
-						print_info(rank, done_count.load(std::memory_order_relaxed), print_once, oldpr);
-						// block until the pool makes progress instead of polling
-						pool.wait_for(progress_poll_interval);
+					bool print_once = true; // print at least once
+
+					localcount = 0;
+					if (print_once && opt->verbose) {
+						while (done_count.load(std::memory_order_relaxed) < leftrows.size()) {
+							if (opt->abort) {
+								pool.purge();
+								pool.wait(); // the running tasks capture this frame's locals
+								return pivots;
+							}
+
+							print_info(rank, done_count.load(std::memory_order_relaxed), print_once, oldpr);
+							// block until the pool makes progress instead of polling
+							pool.wait_for(progress_poll_interval);
+						}
 					}
 				}
+				
 				pool.wait();
-			}
-			else {
+			} else {
 				// TODO: same goes for this loop, calling schur_complete_func
 				// over and over
 				std::vector<std::atomic<int>> flags(leftrows.size());
