@@ -10,6 +10,10 @@
 #ifndef SPARSE_MAT_H
 #define SPARSE_MAT_H
 
+#if defined(_OPENMP)
+	#include <omp.h>
+#endif
+
 #include "sparse_vec.h"
 
 namespace SparseRREF {
@@ -1673,18 +1677,28 @@ namespace SparseRREF {
 			pivots.push_back(n_pivots);
 
 			// TODO: what does this loop do? Can it be optimized at all?
-			pool.detach_blocks<size_t>(
-				0, n_pivots.size(),
-				[&](const size_t s, const size_t e) {
-					for (size_t i=s; i < e; i++) {
-						auto [r, c] = n_pivots[i];
-						T scalar = scalar_inv(*mat.find(r, c), F);
-						sparse_vec_rescale(mat[r], scalar, F);
-						mat[r].reserve(mat[r].nnz());
-					};
-				},
-				(leftrows.size() < 20 * nthreads ? 0 : 2*nthreads+1)
-			);
+			// pool.detach_blocks<size_t>(
+			// 	0, n_pivots.size(),
+			// 	[&](const size_t s, const size_t e) {
+			// 		for (size_t i=s; i < e; i++) {
+			// 			auto [r, c] = n_pivots[i];
+			// 			T scalar = scalar_inv(*mat.find(r, c), F);
+			// 			sparse_vec_rescale(mat[r], scalar, F);
+			// 			mat[r].reserve(mat[r].nnz());
+			// 		};
+			// 	},
+			// 	(leftrows.size() < 20 * nthreads ? 0 : 2*nthreads+1)
+			// );
+
+			// pool.wait();
+
+			#pragma omp parallel for schedule(static)
+			for (int i=0; i < n_pivots.size(); i++) {
+				const auto& [r, c] = n_pivots[i];
+				T scalar = scalar_inv(*mat.find(r, c), F);
+				sparse_vec_rescale(mat[r], scalar, F);
+				mat[r].reserve(mat[r].nnz());
+			}
 
 			size_t n_leftrows = 0;
 			for (size_t i = 0; i < leftrows.size(); i++) {
@@ -1699,7 +1713,6 @@ namespace SparseRREF {
 				n_leftrows++;
 			}
 			leftrows.resize(n_leftrows);
-			pool.wait();
 
 			if (opt->abort)
 				return pivots;
@@ -1745,10 +1758,6 @@ namespace SparseRREF {
 			// rows.
 			if (method == 1) {
 				std::atomic<size_t> done_count = 0;
-
-				#if defined(_OPENMP)
-					#include <omp.h>
-				#endif
 
 				// Is this the loop we should be parallelizing? Probably.
 				#pragma omp parallel for schedule(guided)
@@ -2302,42 +2311,61 @@ namespace SparseRREF {
 		std::erase_if(nonpivs, [](index_t i) { return i == sv; });
 		std::vector<index_t> nonpivs_ord(M.ncol, sv);
 
-		// OPT: can parallelize this loop further? Again splits the loop into
-		// quite a big number of blocks.
-		opt->pool.detach_blocks(
-			0, nonpivs.size(),
-			[&](size_t start, size_t end) {
-				for (size_t i = start; i < end; i++) {
-					nonpivs_ord[nonpivs[i]] = (index_t)i;
-					K[nonpivs[i]].push_back((index_t)i, m1);
+		// // OPT: can parallelize this loop further? Again splits the loop into
+		// // quite a big number of blocks.
+		// opt->pool.detach_blocks(
+		// 	0, nonpivs.size(),
+		// 	[&](size_t start, size_t end) {
+		// 		for (size_t i = start; i < end; i++) {
+		// 			nonpivs_ord[nonpivs[i]] = (index_t)i;
+		// 			K[nonpivs[i]].push_back((index_t)i, m1);
+		// 		}
+		// 	},
+		// 	(nonpivs.size() < 20 * opt->pool.get_thread_count()) ? 0 : nonpivs.size() / 10
+		// );
+		// opt->pool.wait();
+
+		// // for (size_t i = 0; i < nonpivs.size(); i++)
+		// // 	nonpivs_ord[nonpivs[i]] = (index_t)i;
+
+		// // for (size_t i = 0; i < nonpivs.size(); i++) {
+		// // 	K[nonpivs[i]].push_back((index_t)i, m1);
+		// // }
+
+		// // OPT: can parallelize this too?
+		// opt->pool.detach_blocks(
+		// 	0, pivots.size(),
+		// 	[&](size_t start, size_t end) {
+		// 		for (size_t i = start; i < end; i++) {
+		// 			index_t r = pivots[i].r, c = pivots[i].c;
+
+		// 			for (size_t j = 0; j < K[c].nnz(); j++) {
+		// 				K[c](j) = nonpivs_ord[K[c](j)];
+		// 			}
+		// 		}
+		// 	},
+		// 	(pivots.size() < 20 * opt->pool.get_thread_count()) ? 0 : pivots.size() / 10
+		// );
+		// opt->pool.wait();
+
+
+		#pragma omp parallel
+		{
+			#pragma omp for schedule(static)
+			for (int i=0; i < nonpivs.size(); i++) {
+				nonpivs_ord[nonpivs[i]] = (index_t)i;
+				K[nonpivs[i]].push_back((index_t)i, m1);
+			}
+
+			#pragma omp for schedule(static)
+			for (int i=0; i < pivots.size(); i++) {
+				index_t r = pivots[i].r, c = pivots[i].c;
+
+				for (size_t j=0; j < K[c].nnz(); j++) {
+					K[c](j) = nonpivs_ord[K[c](j)];
 				}
-			},
-			(nonpivs.size() < 20 * opt->pool.get_thread_count()) ? 0 : nonpivs.size() / 10
-		);
-		opt->pool.wait();
-
-		// for (size_t i = 0; i < nonpivs.size(); i++)
-		// 	nonpivs_ord[nonpivs[i]] = (index_t)i;
-
-		// for (size_t i = 0; i < nonpivs.size(); i++) {
-		// 	K[nonpivs[i]].push_back((index_t)i, m1);
-		// }
-
-		// OPT: can parallelize this too?
-		opt->pool.detach_blocks(
-			0, pivots.size(),
-			[&](size_t start, size_t end) {
-				for (size_t i = start; i < end; i++) {
-					index_t r = pivots[i].r, c = pivots[i].c;
-
-					for (size_t j = 0; j < K[c].nnz(); j++) {
-						K[c](j) = nonpivs_ord[K[c](j)];
-					}
-				}
-			},
-			(pivots.size() < 20 * opt->pool.get_thread_count()) ? 0 : pivots.size() / 10
-		);
-		opt->pool.wait();
+			}
+		}
 		// for (auto [r, c] : pivots) {
 		// 	for (size_t j = 0; j < K[c].nnz(); j++)
 		// 		K[c](j) = nonpivs_ord[K[c](j)];
