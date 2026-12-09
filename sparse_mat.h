@@ -1668,7 +1668,7 @@ namespace SparseRREF {
 			}
 			pivots.push_back(n_pivots);
 
-			// TODO blocking
+			// TODO: blocking
 			pool.detach_loop(0, n_pivots.size(), [&](size_t i) {
 				auto [r, c] = n_pivots[i];
 				T scalar = scalar_inv(*mat.find(r, c), F);
@@ -1715,15 +1715,33 @@ namespace SparseRREF {
 				}
 				};
 
+			// TODO: the loop calling `schur_complete_func` might have too few
+			// blocks? depends on the size of `leftrows` I guess, but it may
+			// be profitable to change this loop up. The number of blocks is
+			// decided by the following rule:
+			// 
+			// If the workload were divided evenly, would there be fewer than
+			// 20 rows per thread?
+			//
+			//    If yes, the number of blocks passed is 0. This divides the
+			//    workload evenly across all available threads.
+			//
+			//    If no, the number of blocks passed is leftrows.size()/10.
+			//
+			// This may be an unprofitable strategy: the number of blocks grows
+			// linearly with the size, but it should probably grow more slowly
+			// than that. For example, if there are 100,000 pivot rows, that means
+			// the loop is split up into 10,000 blocks, each only covering 10
+			// rows.
 			if (method == 1) {
 				std::atomic<size_t> done_count = 0;
+
 				pool.detach_blocks<size_t>(
 					0, leftrows.size(),
 					[&](const size_t s, const size_t e) {
 						auto id = thread_id();
 						
 						schur_helper<T, index_t> helper(g_helper, id);
-						// TODO possibly better blocking
 						for (size_t i = s; i < e; i++) {
 							schur_complete_func(mat, leftrows[i], n_pivots, F, helper);
 							done_count++;
@@ -1731,7 +1749,7 @@ namespace SparseRREF {
 								break;
 						}
 					},
-					(leftrows.size() < 20 * nthreads ? 0 : leftrows.size()/10)
+					(leftrows.size() < 20 * nthreads ? 1 : 2*pool.get_thread_count()+1)
 				);
 
 				// remove used cols
@@ -1766,6 +1784,8 @@ namespace SparseRREF {
 				pool.wait();
 			}
 			else {
+				// TODO: same goes for this loop, calling schur_complete_func
+				// over and over
 				std::vector<std::atomic<int>> flags(leftrows.size());
 				pool.detach_blocks<size_t>(0, leftrows.size(), [&](const size_t s, const size_t e) {
 					auto id = thread_id();
