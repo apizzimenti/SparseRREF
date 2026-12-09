@@ -1736,21 +1736,33 @@ namespace SparseRREF {
 			if (method == 1) {
 				std::atomic<size_t> done_count = 0;
 
-				pool.detach_blocks<size_t>(
-					0, leftrows.size(),
-					[&](const size_t s, const size_t e) {
-						auto id = thread_id();
+				#if defined(_OPENMP)
+					#include <omp.h>
+				#endif
+
+				#pragma omp parallel for schedule(static)
+				for (int t=0; t < leftrows.size(); t++) {
+					auto tid = omp_get_thread_num();
+					schur_helper<T,index_t> helper(g_helper, tid);
+
+					schur_complete_func(mat, leftrows[t], n_pivots, F, helper);
+				}
+
+				// pool.detach_blocks<size_t>(
+				// 	0, leftrows.size(),
+				// 	[&](const size_t s, const size_t e) {
+				// 		auto id = thread_id();
 						
-						schur_helper<T, index_t> helper(g_helper, id);
-						for (size_t i = s; i < e; i++) {
-							schur_complete_func(mat, leftrows[i], n_pivots, F, helper);
-							done_count++;
-							if (opt->abort)
-								break;
-						}
-					},
-					(leftrows.size() < 20 * nthreads ? 0 : 2*nthreads+1)
-				);
+				// 		schur_helper<T, index_t> helper(g_helper, id);
+				// 		for (size_t i = s; i < e; i++) {
+				// 			schur_complete_func(mat, leftrows[i], n_pivots, F, helper);
+				// 			done_count++;
+				// 			if (opt->abort)
+				// 				break;
+				// 		}
+				// 	},
+				// 	(leftrows.size() < 20 * nthreads ? 0 : 2*nthreads+1)
+				// );
 
 				// remove used cols
 				// OPT: is this necessary? what does this do?
@@ -1790,7 +1802,7 @@ namespace SparseRREF {
 					}
 				#endif
 
-				pool.wait();
+				// pool.wait();
 			} else {
 				// TODO: same goes for this loop, calling schur_complete_func
 				// over and over
