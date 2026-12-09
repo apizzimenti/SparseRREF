@@ -992,6 +992,8 @@ namespace SparseRREF {
 			if constexpr (std::is_same_v<T, ulong>) {
 				e_pr = n_mulmod_precomp_shoup(entry, pp);
 			}
+
+
 			for (auto [ind, val] : mat[r]) {
 				bool old_c = tmpvec[ind] == 0;
 				if constexpr (std::is_same_v<T, ulong>) {
@@ -1004,6 +1006,7 @@ namespace SparseRREF {
 				else {
 					tmpvec[ind] = scalar_sub(tmpvec[ind], scalar_mul(entry, val, F), F);
 				}
+
 				if (tmpvec[ind] == 0) {
 					remove_list.push_back(ind);
 				}
@@ -1012,10 +1015,12 @@ namespace SparseRREF {
 						add_list.push_back(ind);
 				}
 			}
+
 			for (auto ind : add_list) {
 				nonzero_c.insert(ind);
 				filter.add(ind);
 			}
+
 			for (auto ind : remove_list) {
 				nonzero_c.erase(ind);
 				filter.remove(ind);
@@ -1668,7 +1673,8 @@ namespace SparseRREF {
 			}
 			pivots.push_back(n_pivots);
 
-			// TODO: blocking
+			// TODO: what does this loop do? Can it be optimized at all? It doesn't
+			// really show up in the overhead at all.
 			pool.detach_loop(0, n_pivots.size(), [&](size_t i) {
 				auto [r, c] = n_pivots[i];
 				T scalar = scalar_inv(*mat.find(r, c), F);
@@ -1740,7 +1746,8 @@ namespace SparseRREF {
 					#include <omp.h>
 				#endif
 
-				#pragma omp parallel for schedule(static)
+				// Is this the loop we should be parallelizing?
+				#pragma omp parallel for schedule(guided)
 				for (int t=0; t < leftrows.size(); t++) {
 					auto tid = omp_get_thread_num();
 					schur_helper<T,index_t> helper(g_helper, tid);
@@ -2291,7 +2298,8 @@ namespace SparseRREF {
 		std::erase_if(nonpivs, [](index_t i) { return i == sv; });
 		std::vector<index_t> nonpivs_ord(M.ncol, sv);
 
-		// Can parallelize.
+		// OPT: can parallelize this loop further? Again splits the loop into
+		// quite a big number of blocks.
 		opt->pool.detach_blocks(
 			0, nonpivs.size(),
 			[&](size_t start, size_t end) {
@@ -2311,8 +2319,7 @@ namespace SparseRREF {
 		// 	K[nonpivs[i]].push_back((index_t)i, m1);
 		// }
 
-		// Can parallelize this too; not sure how much overhead is involved here
-		// though.
+		// OPT: can parallelize this too?
 		opt->pool.detach_blocks(
 			0, pivots.size(),
 			[&](size_t start, size_t end) {
