@@ -511,97 +511,92 @@ namespace SparseRREF {
 		// at once.
 		index_t row, col;
 
-		auto eliminate = [&](
-			auto index,
-			auto row,
-			auto col,
-			sparse_mat<T,index_t>& A,
-			std::vector<index_t>& column
-		) {
-			const auto r = column[index];
+		// auto eliminate = [&](
+		// 	auto index,
+		// 	auto crow,
+		// 	auto ccol,
+		// 	auto RR,
+		// 	sparse_mat<T,index_t>& A,
+		// 	std::vector<index_t>& column
+		// ) {
+		// 	const auto r = column[index];
 
-			if constexpr(std::is_same_v<T,bool>) {
-				sparse_vec_add(A[r], A[row], F);
-			} else {
-				sparse_vec_sub_mul(A[r], A[row], *A.find(r, col), F);
-			}
-		};
+		// 	if constexpr(std::is_same_v<T,bool>) {
+		// 		sparse_vec_add(A[r], A[crow], RR);
+		// 	} else {
+		// 		sparse_vec_sub_mul(A[r], A[crow], *A.find(r, ccol), RR);
+		// 	}
+		// };
 		
-		#pragma omp parallel
-		{
-			for (size_t i = 0; i < pivots.size(); i++) {
+		for (size_t i = 0; i < pivots.size(); i++) {
+			size_t index = i;
+			if (ordering < 0)
+				index = pivots.size() - 1 - i;
 
-				#pragma omp single
-				{
-					size_t index = i;
-					if (ordering < 0)
-						index = pivots.size() - 1 - i;
+			if (opt->abort) {
+				pool.purge();
+				pool.wait();
+				// return;
+			}
+			
+			// auto [row, col] = pivots[index];
+			row = pivots[index].r;
+			col = pivots[index].c;
 
-					if (opt->abort) {
-						pool.purge();
-						pool.wait();
-						// return;
-					}
-					
-					// auto [row, col] = pivots[index];
-					row = pivots[index].r;
-					col = pivots[index].c;
+			thecol.clear();
+			for (auto r : tranmat.rows_of(col)) {
+				if (rowlist[r] && r != row)
+					thecol.push_back(r);
+			}
 
-					thecol.clear();
-					for (auto r : tranmat.rows_of(col)) {
-						if (rowlist[r] && r != row)
-							thecol.push_back(r);
-					}
-
-					// every row of thecol is reduced by the same pivot row and only reads
-					// mat[row], so the updates are independent and may run in any order
-					// auto eliminate = [&](auto j, auto row, auto col) {
-					// 	const auto r = thecol[j];
-					// 	if constexpr (std::is_same_v<T, bool>) {
-					// 		sparse_vec_add(mat[r], mat[row], F);
-					// 	}
-					// 	else {
-					// 		sparse_vec_sub_mul(mat[r], mat[row], *mat.find(r, col), F);
-					// 	}
-					// };
+			// every row of thecol is reduced by the same pivot row and only reads
+			// mat[row], so the updates are independent and may run in any order
+			auto eliminate = [&](auto j) {
+				const auto r = thecol[j];
+				if constexpr (std::is_same_v<T, bool>) {
+					sparse_vec_add(mat[r], mat[row], F);
 				}
+				else {
+					sparse_vec_sub_mul(mat[r], mat[row], *mat.find(r, col), F);
+				}
+			};
 
-				// // Keep the word-size-field crossover. For multiprecision values, estimate
-				// // work using both the column length and pivot-row length. Updates read the
-				// // same pivot row and write distinct rows, so they can run independently.
-				// bool run_inline;
-				// size_t nblocks;
-				// if constexpr (std::is_arithmetic_v<T>) {
-				// 	run_inline = thecol.size() < 20 * nthreads;
-				// 	nblocks = thecol.size() / 10;
-				// }
-				// else {
-				// 	run_inline = nthreads == 1 || thecol.size() < 2
-				// 		// ceil(cutoff / column_length) avoids overflowing the work product.
-				// 		|| mat[row].nnz() < bignum_inline_work / thecol.size()
-				// 			+ (bignum_inline_work % thecol.size() != 0);
-				// 	const size_t n = thecol.size();
-				// 	// At least 64 blocks per worker when possible, then roughly ten rows
-				// 	// per block for tall columns. This form cannot overflow 64 * nthreads.
-				// 	const size_t balanced = nthreads > n / 64 ? n : size_t(64) * nthreads;
-				// 	nblocks = std::min(n, std::max(n / 10, balanced));
-				// }
-				// if (run_inline) {
-				// 	for (size_t j = 0; j < thecol.size(); j++)
-				// 		eliminate(j);
-				// }
-				// else {
-				// 	// OPT: can we get some more performance here?
-				// 	#pragma omp for schedule(guided)
-				// 	for (size_t j=0; j < thecol.size(); j++) eliminate(j);
-				// 	// pool.detach_loop<index_t>(0, thecol.size(), eliminate, nblocks);
-				// 	// pool.wait();
-				// }
-
+			// Keep the word-size-field crossover. For multiprecision values, estimate
+			// work using both the column length and pivot-row length. Updates read the
+			// same pivot row and write distinct rows, so they can run independently.
+			bool run_inline;
+			size_t nblocks;
+			if constexpr (std::is_arithmetic_v<T>) {
+				run_inline = thecol.size() < 20 * nthreads;
+				nblocks = thecol.size() / 10;
+			}
+			else {
+				run_inline = nthreads == 1 || thecol.size() < 2
+					// ceil(cutoff / column_length) avoids overflowing the work product.
+					|| mat[row].nnz() < bignum_inline_work / thecol.size()
+						+ (bignum_inline_work % thecol.size() != 0);
+				const size_t n = thecol.size();
+				// At least 64 blocks per worker when possible, then roughly ten rows
+				// per block for tall columns. This form cannot overflow 64 * nthreads.
+				const size_t balanced = nthreads > n / 64 ? n : size_t(64) * nthreads;
+				nblocks = std::min(n, std::max(n / 10, balanced));
+			}
+			if (run_inline) {
+				for (size_t j = 0; j < thecol.size(); j++)
+					eliminate(j);
+			}
+			else {
+				// OPT: can we get some more performance here?
 				#pragma omp for schedule(guided)
-				for (size_t j = 0; j < thecol.size(); j++) {
-					eliminate(j, row, col, mat, thecol);
-				}
+				for (size_t j=0; j < thecol.size(); j++) eliminate(j);
+				// pool.detach_loop<index_t>(0, thecol.size(), eliminate, nblocks);
+				// pool.wait();
+			}
+
+			// #pragma omp parallel for schedule(guided)
+			// for (size_t j = 0; j < thecol.size(); j++) {
+			// 	eliminate(j, row, col, F, mat, thecol);
+			// }
 
 				// count++;
 				// if (verbose && (i % printstep == 0 || i == pivots.size() - 1) && thecol.size() > 1) {
@@ -617,7 +612,6 @@ namespace SparseRREF {
 				// 	count = 0;
 				// 	printed = true;
 				// }
-			}
 		}
 		if (printed)
 			progress_end(opt);
