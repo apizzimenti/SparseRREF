@@ -587,13 +587,13 @@ namespace SparseRREF {
 			}
 			else {
 				// OPT: can we get some more performance here?
-				#pragma omp for schedule(guided)
+				#pragma omp for schedule(runtime)
 				for (size_t j=0; j < thecol.size(); j++) eliminate(j);
 				// pool.detach_loop<index_t>(0, thecol.size(), eliminate, nblocks);
 				// pool.wait();
 			}
 
-			// #pragma omp parallel for schedule(guided)
+			// #pragma omp parallel for schedule(runtime)
 			// for (size_t j = 0; j < thecol.size(); j++) {
 			// 	eliminate(j, row, col, F, mat, thecol);
 			// }
@@ -1220,7 +1220,7 @@ namespace SparseRREF {
 			// 	((n_split < 20 * pool.get_thread_count()) ? 0 : leftrows.size()/10)
 			// );
 
-			#pragma omp parallel for schedule(guided)
+			#pragma omp parallel for schedule(runtime)
 			for (int i=0; i < leftrows.size(); i++) {
 				auto tid = omp_get_thread_num();
 				schur_helper<T,index_t> helper(g_helper, tid);
@@ -1742,7 +1742,7 @@ namespace SparseRREF {
 
 			// pool.wait();
 
-			#pragma omp parallel for schedule(guided)
+			#pragma omp parallel for schedule(runtime)
 			for (int i=0; i < n_pivots.size(); i++) {
 				const auto& [r, c] = n_pivots[i];
 				T scalar = scalar_inv(*mat.find(r, c), F);
@@ -1811,7 +1811,7 @@ namespace SparseRREF {
 				std::atomic<size_t> done_count = 0;
 
 				// Is this the loop we should be parallelizing? Probably.
-				#pragma omp parallel for schedule(guided)
+				#pragma omp parallel for schedule(runtime)
 				for (int t=0; t < leftrows.size(); t++) {
 					auto tid = omp_get_thread_num();
 					schur_helper<T,index_t> helper(g_helper, tid);
@@ -2403,7 +2403,7 @@ namespace SparseRREF {
 
 		#pragma omp parallel
 		{
-			#pragma omp for schedule(guided)
+			#pragma omp for schedule(runtime)
 			for (int i=0; i < pivots.size(); i++) {
 				auto& r = pivots[i].r;
 				auto& c = pivots[i].c;
