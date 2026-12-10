@@ -14,6 +14,15 @@
 	#include <omp.h>
 #endif
 
+// Checks whether there's a TASK_THREAD_RATIO macro defined.
+#ifndef TASK_THREAD_RATIO
+	constexpr size_t TTRATIO = 16;
+#else
+	constexpr size_t TTRATIO = TASK_THREAD_RATIO;
+#endif
+
+
+
 #include "sparse_vec.h"
 
 namespace SparseRREF {
@@ -22,8 +31,11 @@ namespace SparseRREF {
 	// we assume that mat is canonical, i.e. each index is sorted
 	// and the result is also canonical
 	template <typename T, typename index_t>
-	size_t eliminate_row_with_one_nnz(sparse_mat_subview<T, index_t> mat, std::vector<index_t>& donelist,
-		rref_option_t opt) {
+	size_t eliminate_row_with_one_nnz(
+		sparse_mat_subview<T, index_t> mat,
+		std::vector<index_t>& donelist,
+		rref_option_t opt
+	) {
 		auto localcounter = 0;
 		std::unordered_map<size_t, index_t> pivlist;
 		bit_array collist(mat.ncol());
@@ -75,8 +87,11 @@ namespace SparseRREF {
 	}
 
 	template <typename index_t>
-	size_t eliminate_row_with_one_nnz(sparse_mat_subview<bool, index_t> mat, std::vector<index_t>& donelist,
-		rref_option_t opt) {
+	size_t eliminate_row_with_one_nnz(
+		sparse_mat_subview<bool, index_t> mat,
+		std::vector<index_t>& donelist,
+		rref_option_t opt
+	) {
 		auto localcounter = 0;
 		std::unordered_map<size_t, index_t> pivlist;
 		bit_array collist(mat.ncol());
@@ -136,14 +151,21 @@ namespace SparseRREF {
 	}
 
 	template <typename T, typename index_t>
-	size_t eliminate_row_with_one_nnz(sparse_mat<T, index_t>& mat, std::vector<index_t>& donelist,
-		rref_option_t opt) {
+	size_t eliminate_row_with_one_nnz(
+		sparse_mat<T, index_t>& mat,
+		std::vector<index_t>& donelist,
+		rref_option_t opt
+	) {
 		return eliminate_row_with_one_nnz(sparse_mat_subview<T, index_t>(mat), donelist, opt);
 	}
 
 	template <typename T, typename index_t>
-	size_t eliminate_row_with_one_nnz_rec(sparse_mat_subview<T, index_t> mat, std::vector<index_t>& donelist,
-		rref_option_t opt, int max_depth = 1024) {
+	size_t eliminate_row_with_one_nnz_rec(
+		sparse_mat_subview<T, index_t> mat,
+		std::vector<index_t>& donelist,
+		rref_option_t opt,
+		int max_depth = 1024
+	) {
 		int depth = 0;
 		size_t localcounter = 0;
 		size_t count = 0;
@@ -187,9 +209,12 @@ namespace SparseRREF {
 	// if the col_weight is negative, we do not choose it
 	template <typename T, typename index_t>
 	std::vector<pivot_t<index_t>> pivots_search(
-		const sparse_mat<T, index_t>& mat, const std::vector<sparse_mat<bool, index_t>>& tranmat_vec,
-		const std::vector<size_t>& leftrows, const std::vector<index_t>& leftcols,
-		const std::function<int64_t(int64_t)>& col_weight = [](int64_t i) { return i; }) {
+		const sparse_mat<T, index_t>& mat,
+		const std::vector<sparse_mat<bool, index_t>>& tranmat_vec,
+		const std::vector<size_t>& leftrows,
+		const std::vector<index_t>& leftcols,
+		const std::function<int64_t(int64_t)>& col_weight = [](int64_t i) { return i; }
+	) {
 
 		std::deque<pivot_t<index_t>> pivots;
 		// holds the used rows in the left look and the used columns in the right look
@@ -375,8 +400,11 @@ namespace SparseRREF {
 	};
 
 	template <typename T, typename index_t>
-	pivot_transpose_t<index_t> build_pivot_transpose(const sparse_mat<T, index_t>& mat,
-		const std::vector<pivot_t<index_t>>& pivots, thread_pool& pool) {
+	pivot_transpose_t<index_t> build_pivot_transpose(
+		const sparse_mat<T, index_t>& mat,
+		const std::vector<pivot_t<index_t>>& pivots,
+		thread_pool& pool
+	) {
 
 		const size_t rank = pivots.size();
 		pivot_transpose_t<index_t> res;
@@ -564,14 +592,17 @@ namespace SparseRREF {
 			// Keep the word-size-field crossover. For multiprecision values, estimate
 			// work using both the column length and pivot-row length. Updates read the
 			// same pivot row and write distinct rows, so they can run independently.
-			bool run_inline;
+			bool run_serial;
 			size_t nblocks;
+
+			// TODO: when is this falsy? Also I think we should include a more
+			// reasonable rows/threads ratio.
 			if constexpr (std::is_arithmetic_v<T>) {
-				run_inline = thecol.size() < 20 * nthreads;
+				run_serial = thecol.size() < TTRATIO * nthreads;
 				nblocks = thecol.size() / 10;
 			}
 			else {
-				run_inline = nthreads == 1 || thecol.size() < 2
+				run_serial = nthreads == 1 || thecol.size() < 2
 					// ceil(cutoff / column_length) avoids overflowing the work product.
 					|| mat[row].nnz() < bignum_inline_work / thecol.size()
 						+ (bignum_inline_work % thecol.size() != 0);
@@ -581,7 +612,7 @@ namespace SparseRREF {
 				const size_t balanced = nthreads > n / 64 ? n : size_t(64) * nthreads;
 				nblocks = std::min(n, std::max(n / 10, balanced));
 			}
-			if (run_inline) {
+			if (run_serial) {
 				for (size_t j = 0; j < thecol.size(); j++)
 					eliminate(j);
 			}
@@ -805,8 +836,11 @@ namespace SparseRREF {
 	// A = B * C
 	template <typename T, typename index_t>
 	sparse_mat<T, index_t> sparse_mat_mul(
-		const sparse_mat<T, index_t>& B, const sparse_mat<T, index_t>& C,
-		const field_t& F, thread_pool* pool = nullptr) {
+		const sparse_mat<T, index_t>& B,
+		const sparse_mat<T, index_t>& C,
+		const field_t& F,
+		thread_pool* pool = nullptr
+	) {
 
 		sparse_mat<T, index_t> A(B.nrow, C.ncol);
 		// Rational arithmetic pays for the pool at less work, but constructing every
