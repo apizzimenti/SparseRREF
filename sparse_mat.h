@@ -505,76 +505,118 @@ namespace SparseRREF {
 		// the reference time is kept across the whole loop, so that the reported
 		// speed is the average over the rows handled since the last report
 		auto start = SparseRREF::clocknow();
-		for (size_t i = 0; i < pivots.size(); i++) {
-			size_t index = i;
-			if (ordering < 0)
-				index = pivots.size() - 1 - i;
-			if (opt->abort) {
-				pool.purge();
-				pool.wait();
-				return;
-			}
-			auto [row, col] = pivots[index];
-			thecol.clear();
-			for (auto r : tranmat.rows_of(col)) {
-				if (rowlist[r] && r != row)
-					thecol.push_back(r);
-			}
 
-			// every row of thecol is reduced by the same pivot row and only reads
-			// mat[row], so the updates are independent and may run in any order
-			auto eliminate = [&](auto j) {
-				const auto r = thecol[j];
-				if constexpr (std::is_same_v<T, bool>) {
-					sparse_vec_add(mat[r], mat[row], F);
+		// OPT: can we parallelize this entire loop? then instead of running
+		// `eliminate` in parallel a bunch of times, we just... do all the stuff
+		// at once.
+		index_t row, col;
+
+		auto eliminate = [&](
+			auto index,
+			auto row,
+			auto col,
+			sparse_mat<T,index_t>& A,
+			std::vector<index_t>& column
+		) {
+			const auto r = column[index];
+
+			if constexpr(std::is_same_v<T,bool>) {
+				sparse_vec_add(A[r], A[row], F);
+			} else {
+				sparse_vec_sub_mul(A[r], A[row], *A.find(r, col), F);
+			}
+		};
+		
+		#pragma omp parallel
+		{
+			for (size_t i = 0; i < pivots.size(); i++) {
+
+				#pragma omp single
+				{
+					size_t index = i;
+					if (ordering < 0)
+						index = pivots.size() - 1 - i;
+
+					if (opt->abort) {
+						pool.purge();
+						pool.wait();
+						// return;
+					}
+					
+					// auto [row, col] = pivots[index];
+					row = pivots[index].r;
+					col = pivots[index].c;
+
+					thecol.clear();
+					for (auto r : tranmat.rows_of(col)) {
+						if (rowlist[r] && r != row)
+							thecol.push_back(r);
+					}
+
+					// every row of thecol is reduced by the same pivot row and only reads
+					// mat[row], so the updates are independent and may run in any order
+					// auto eliminate = [&](auto j, auto row, auto col) {
+					// 	const auto r = thecol[j];
+					// 	if constexpr (std::is_same_v<T, bool>) {
+					// 		sparse_vec_add(mat[r], mat[row], F);
+					// 	}
+					// 	else {
+					// 		sparse_vec_sub_mul(mat[r], mat[row], *mat.find(r, col), F);
+					// 	}
+					// };
 				}
-				else {
-					sparse_vec_sub_mul(mat[r], mat[row], *mat.find(r, col), F);
+
+				// // Keep the word-size-field crossover. For multiprecision values, estimate
+				// // work using both the column length and pivot-row length. Updates read the
+				// // same pivot row and write distinct rows, so they can run independently.
+				// bool run_inline;
+				// size_t nblocks;
+				// if constexpr (std::is_arithmetic_v<T>) {
+				// 	run_inline = thecol.size() < 20 * nthreads;
+				// 	nblocks = thecol.size() / 10;
+				// }
+				// else {
+				// 	run_inline = nthreads == 1 || thecol.size() < 2
+				// 		// ceil(cutoff / column_length) avoids overflowing the work product.
+				// 		|| mat[row].nnz() < bignum_inline_work / thecol.size()
+				// 			+ (bignum_inline_work % thecol.size() != 0);
+				// 	const size_t n = thecol.size();
+				// 	// At least 64 blocks per worker when possible, then roughly ten rows
+				// 	// per block for tall columns. This form cannot overflow 64 * nthreads.
+				// 	const size_t balanced = nthreads > n / 64 ? n : size_t(64) * nthreads;
+				// 	nblocks = std::min(n, std::max(n / 10, balanced));
+				// }
+				// if (run_inline) {
+				// 	for (size_t j = 0; j < thecol.size(); j++)
+				// 		eliminate(j);
+				// }
+				// else {
+				// 	// OPT: can we get some more performance here?
+				// 	#pragma omp for schedule(guided)
+				// 	for (size_t j=0; j < thecol.size(); j++) eliminate(j);
+				// 	// pool.detach_loop<index_t>(0, thecol.size(), eliminate, nblocks);
+				// 	// pool.wait();
+				// }
+
+				#pragma omp for schedule(guided)
+				for (size_t j = 0; j < thecol.size(); j++) {
+					eliminate(j, row, col, mat, thecol);
 				}
-			};
 
-			// Keep the word-size-field crossover. For multiprecision values, estimate
-			// work using both the column length and pivot-row length. Updates read the
-			// same pivot row and write distinct rows, so they can run independently.
-			bool run_inline;
-			size_t nblocks;
-			if constexpr (std::is_arithmetic_v<T>) {
-				run_inline = thecol.size() < 20 * nthreads;
-				nblocks = thecol.size() / 10;
-			}
-			else {
-				run_inline = nthreads == 1 || thecol.size() < 2
-					// ceil(cutoff / column_length) avoids overflowing the work product.
-					|| mat[row].nnz() < bignum_inline_work / thecol.size()
-						+ (bignum_inline_work % thecol.size() != 0);
-				const size_t n = thecol.size();
-				// At least 64 blocks per worker when possible, then roughly ten rows
-				// per block for tall columns. This form cannot overflow 64 * nthreads.
-				const size_t balanced = nthreads > n / 64 ? n : size_t(64) * nthreads;
-				nblocks = std::min(n, std::max(n / 10, balanced));
-			}
-			if (run_inline) {
-				for (size_t j = 0; j < thecol.size(); j++)
-					eliminate(j);
-			}
-			else {
-				pool.detach_loop<index_t>(0, thecol.size(), eliminate, nblocks);
-			}
-			pool.wait();
-
-			count++;
-			if (verbose && (i % printstep == 0 || i == pivots.size() - 1) && thecol.size() > 1) {
-				auto end = SparseRREF::clocknow();
-				auto now_nnz = mat.nnz();
-				progress(opt, "Row")
-					.add("%zu/%zu", i + 1, pivots.size())
-					.add("  row to eliminate: %zu", thecol.size() - 1)
-					.add("  nnz: %zu", now_nnz)
-					.add("  density: %g%%", density_percent(now_nnz, mat.nrow, mat.ncol))
-					.add("  speed: %g row/s", rate_per_second((double)count, SparseRREF::usedtime(start, end)));
-				start = end;
-				count = 0;
-				printed = true;
+				// count++;
+				// if (verbose && (i % printstep == 0 || i == pivots.size() - 1) && thecol.size() > 1) {
+				// 	auto end = SparseRREF::clocknow();
+				// 	auto now_nnz = mat.nnz();
+				// 	progress(opt, "Row")
+				// 		.add("%zu/%zu", i + 1, pivots.size())
+				// 		.add("  row to eliminate: %zu", thecol.size() - 1)
+				// 		.add("  nnz: %zu", now_nnz)
+				// 		.add("  density: %g%%", density_percent(now_nnz, mat.nrow, mat.ncol))
+				// 		.add("  speed: %g row/s", rate_per_second((double)count, SparseRREF::usedtime(start, end)));
+				// 	start = end;
+				// 	count = 0;
+				// 	printed = true;
+				// }
 			}
 		}
 		if (printed)
@@ -1166,48 +1208,60 @@ namespace SparseRREF {
 			auto schur_complete_func = schur_strategy<T, index_t>(density);
 
 			std::atomic<size_t> cc = 0;
-			pool.detach_blocks<size_t>(
-				0, leftrows.size(), 
-				[&](const size_t s, const size_t e) {
-					auto id = SparseRREF::thread_id();
-					schur_helper<T, index_t> helper(g_helper, id);
-					for (size_t i = s; i < e; i++) {
-						if (opt->abort)
-							return;
-						schur_complete_func(mat, leftrows[i], sub_pivots, F, helper);
-						cc++;
-					}
-				},
-				((n_split < 20 * pool.get_thread_count()) ? 0 : leftrows.size()/10)
-			);
-			// doesn't this split into (either) one thread/iteration or one thread/10% of
-			// the rows? that can't possibly use all the threads
 
-			if (verbose) {
-				while (cc.load(std::memory_order_relaxed) < leftrows.size()) {
-					if (opt->abort)
-						break; // the wait below drains the pool
-					double status = 1.0 * sub_pivots.size() * cc.load(std::memory_order_relaxed) / leftrows.size();
-					double done = (double)process + status;
-					if (done - tprogress.last_count <= (double)printstep) {
-						if (pool.wait_for(progress_poll_interval))
-							break; // pool idle, no further progress can be reported
-						continue;
-					}
-					auto now = SparseRREF::clocknow();
-					progress(opt, "Row")
-						.add("%*zu/%zu", bitlen_nrow, (size_t)done, rank)
-						.add("  nnz: %*zu", bitlen_nnz, now_nnz)
-						.add("  density: %8.6g%%", density_percent(now_nnz, mat.nrow, mat.ncol))
-						.add("  speed: %6.6g row/s", rate_per_second(done - tprogress.last_count, SparseRREF::usedtime(tprogress.last_time, now)))
-						.add("    ");
-					tprogress.last_time = now;
-					tprogress.last_count = done;
-					tprogress.reported = true;
-				}
+			// OPT: optimize this loop, too!
+			
+			// pool.detach_blocks<size_t>(
+			// 	0, leftrows.size(), 
+			// 	[&](const size_t s, const size_t e) {
+			// 		auto id = SparseRREF::thread_id();
+			// 		schur_helper<T, index_t> helper(g_helper, id);
+			// 		for (size_t i = s; i < e; i++) {
+			// 			if (opt->abort)
+			// 				return;
+			// 			schur_complete_func(mat, leftrows[i], sub_pivots, F, helper);
+			// 			cc++;
+			// 		}
+			// 	},
+			// 	((n_split < 20 * pool.get_thread_count()) ? 0 : leftrows.size()/10)
+			// );
+
+			#pragma omp parallel for schedule(guided)
+			for (int i=0; i < leftrows.size(); i++) {
+				auto tid = omp_get_thread_num();
+				schur_helper<T,index_t> helper(g_helper, tid);
+
+				schur_complete_func(mat, leftrows[i], sub_pivots, F, helper);
 			}
 
-			pool.wait();
+			#ifndef NDEBUG
+				if (verbose) {
+					while (cc.load(std::memory_order_relaxed) < leftrows.size()) {
+						if (opt->abort)
+							break; // the wait below drains the pool
+						double status = 1.0 * sub_pivots.size() * cc.load(std::memory_order_relaxed) / leftrows.size();
+						double done = (double)process + status;
+						if (done - tprogress.last_count <= (double)printstep) {
+							if (pool.wait_for(progress_poll_interval))
+								break; // pool idle, no further progress can be reported
+							continue;
+						}
+						auto now = SparseRREF::clocknow();
+						progress(opt, "Row")
+							.add("%*zu/%zu", bitlen_nrow, (size_t)done, rank)
+							.add("  nnz: %*zu", bitlen_nnz, now_nnz)
+							.add("  density: %8.6g%%", density_percent(now_nnz, mat.nrow, mat.ncol))
+							.add("  speed: %6.6g row/s", rate_per_second(done - tprogress.last_count, SparseRREF::usedtime(tprogress.last_time, now)))
+							.add("    ");
+						tprogress.last_time = now;
+						tprogress.last_count = done;
+						tprogress.reported = true;
+					}
+				}
+			#endif
+
+			// pool.wait();
+
 			if (opt->abort) {
 				opt->verbose = verbose;
 				return;
@@ -1257,22 +1311,24 @@ namespace SparseRREF {
 
 		// A level can only report while it is still polling, so the tail of the phase
 		// (everything done after the last report) would stay invisible without this.
-		if (opt->verbose && pivots.size() >= n_split && rank > tprogress.last_count) {
-			auto now = SparseRREF::clocknow();
-			size_t now_nnz = mat.nnz();
-			int bitlen_nnz = num_digits(now_nnz) + 1;
-			progress(opt, "Row")
-				.add("%*zu/%zu", num_digits(rank), rank, rank)
-				.add("  nnz: %*zu", bitlen_nnz, now_nnz)
-				.add("  density: %8.6g%%", density_percent(now_nnz, mat.nrow, mat.ncol))
-				.add("  speed: %6.6g row/s",
-					rate_per_second(rank - tprogress.last_count, SparseRREF::usedtime(tprogress.last_time, now)))
-				.add("    ");
-			tprogress.reported = true;
-		}
+		#ifndef NDEBUG
+			if (opt->verbose && pivots.size() >= n_split && rank > tprogress.last_count) {
+				auto now = SparseRREF::clocknow();
+				size_t now_nnz = mat.nnz();
+				int bitlen_nnz = num_digits(now_nnz) + 1;
+				progress(opt, "Row")
+					.add("%*zu/%zu", num_digits(rank), rank, rank)
+					.add("  nnz: %*zu", bitlen_nnz, now_nnz)
+					.add("  density: %8.6g%%", density_percent(now_nnz, mat.nrow, mat.ncol))
+					.add("  speed: %6.6g row/s",
+						rate_per_second(rank - tprogress.last_count, SparseRREF::usedtime(tprogress.last_time, now)))
+					.add("    ");
+				tprogress.reported = true;
+			}
 
-		if (opt->verbose && tprogress.reported)
-			progress_end(opt);
+			if (opt->verbose && tprogress.reported)
+				progress_end(opt);
+		#endif
 	}
 
 	template <typename T, typename index_t>
@@ -1692,7 +1748,7 @@ namespace SparseRREF {
 
 			// pool.wait();
 
-			#pragma omp parallel for schedule(static)
+			#pragma omp parallel for schedule(guided)
 			for (int i=0; i < n_pivots.size(); i++) {
 				const auto& [r, c] = n_pivots[i];
 				T scalar = scalar_inv(*mat.find(r, c), F);
@@ -1700,6 +1756,7 @@ namespace SparseRREF {
 				mat[r].reserve(mat[r].nnz());
 			}
 
+			// OPT: can we make this loop parallel too?
 			size_t n_leftrows = 0;
 			for (size_t i = 0; i < leftrows.size(); i++) {
 				auto row = leftrows[i];
@@ -2352,7 +2409,7 @@ namespace SparseRREF {
 
 		#pragma omp parallel
 		{
-			#pragma omp for
+			#pragma omp for schedule(guided)
 			for (int i=0; i < pivots.size(); i++) {
 				auto& r = pivots[i].r;
 				auto& c = pivots[i].c;
