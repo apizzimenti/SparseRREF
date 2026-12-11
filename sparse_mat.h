@@ -521,7 +521,7 @@ namespace SparseRREF {
 			rowlist.insert(r);
 
 		size_t 	count = 0,
-				nthreads = pool.get_thread_count(),
+				nthreads = omp_get_max_threads(),
 				printstep = opt->print_step > 0 ? (size_t)opt->print_step : 1,
 				index,
 				nblocks;
@@ -1066,7 +1066,7 @@ namespace SparseRREF {
 			if constexpr (std::is_same_v<T, ulong>) {
 				e_pr = n_mulmod_precomp_shoup(entry, pp);
 			}
-
+			
 			for (const auto& [ind, val] : mat[r]) {
 				bool old_c = tmpvec[ind] == 0;
 				if constexpr (std::is_same_v<T, ulong>) {
