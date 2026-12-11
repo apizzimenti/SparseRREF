@@ -618,7 +618,7 @@ namespace SparseRREF {
 			}
 			else {
 				// OPT: can we get some more performance here?
-				#pragma omp for schedule(runtime)
+				#pragma omp parallel for schedule(runtime)
 				for (size_t j=0; j < thecol.size(); j++) eliminate(j);
 				// pool.detach_loop<index_t>(0, thecol.size(), eliminate, nblocks);
 				// pool.wait();
@@ -1110,9 +1110,13 @@ namespace SparseRREF {
 
 	// tempvec is of useless, only nonzero_c is used
 	template <typename index_t>
-	void schur_complete(sparse_mat<bool, index_t>& mat, size_t k,
+	void schur_complete(
+		sparse_mat<bool, index_t>& mat,
+		size_t k,
 		const std::vector<pivot_t<index_t>>& pivots,
-		const field_t& F, schur_helper<bool, index_t>& helper) {
+		const field_t& F,
+		schur_helper<bool, index_t>& helper
+	) {
 
 		auto& nonzero_c = *helper.nonzero_c;
 
@@ -1142,9 +1146,13 @@ namespace SparseRREF {
 
 	// the buffered strategy: a histogram of the row rejects an absent pivot column with one array read
 	template <typename T, typename index_t, size_t buffer_bit>
-	void schur_complete_buffer(sparse_mat<T, index_t>& mat, size_t k,
+	void schur_complete_buffer(
+		sparse_mat<T, index_t>& mat,
+		size_t k,
 		const std::vector<pivot_t<index_t>>& pivots,
-		const field_t& F, schur_helper<T, index_t>& helper) {
+		const field_t& F, schur_helper<T,
+		index_t>& helper
+	) {
 
 		if constexpr (std::is_same_v<T, bool>) {
 			schur_complete(mat, k, pivots, F, helper); // a bool row has no values to update
