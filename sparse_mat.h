@@ -582,7 +582,8 @@ namespace SparseRREF {
 			// TODO: when is this falsy? Also I think we should include a more
 			// reasonable rows/threads ratio.
 			if constexpr (std::is_arithmetic_v<T>) {
-				parallel = thecol.size() >= TASK_THREAD_RATIO * nthreads;
+				constexpr int TTRATIO = TASK_THREAD_RATIO;
+				parallel = thecol.size() >= TTRATIO * nthreads;
 				nblocks = thecol.size() / 10;
 			} else {
 				parallel = nthreads == 1 || thecol.size() >= 2
