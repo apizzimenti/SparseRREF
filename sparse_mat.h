@@ -14,14 +14,6 @@
 	#include <omp.h>
 #endif
 
-// Checks whether there's a TASK_THREAD_RATIO macro defined.
-#ifndef TASK_THREAD_RATIO
-	constexpr size_t TTRATIO = 16;
-#else
-	constexpr size_t TTRATIO = TASK_THREAD_RATIO;
-#endif
-
-
 
 #include "sparse_vec.h"
 
@@ -545,8 +537,8 @@ namespace SparseRREF {
 		// mat[row], so the updates are independent and may run in any order
 		auto eliminate = [&](
 			auto index,
-			auto crow,
-			auto ccol
+			auto& crow,
+			auto& ccol
 		) {
 			const auto r = thecol[index];
 
@@ -590,7 +582,7 @@ namespace SparseRREF {
 			// TODO: when is this falsy? Also I think we should include a more
 			// reasonable rows/threads ratio.
 			if constexpr (std::is_arithmetic_v<T>) {
-				parallel = thecol.size() >= TTRATIO * nthreads;
+				parallel = thecol.size() >= TASK_THREAD_RATIO * nthreads;
 				nblocks = thecol.size() / 10;
 			} else {
 				parallel = nthreads == 1 || thecol.size() >= 2
@@ -2469,13 +2461,13 @@ namespace SparseRREF {
 			}
 
 		
-			#pragma omp for schedule(static)
+			#pragma omp for schedule(runtime)
 			for (int i=0; i < nonpivs.size(); i++) {
 				nonpivs_ord[nonpivs[i]] = (index_t)i;
 				K[nonpivs[i]].push_back((index_t)i, m1);
 			}
 
-			#pragma omp for schedule(static)
+			#pragma omp for schedule(runtime)
 			for (int i=0; i < pivots.size(); i++) {
 				index_t r = pivots[i].r, c = pivots[i].c;
 
@@ -2493,9 +2485,11 @@ namespace SparseRREF {
 	}
 
 	template <typename T, typename index_t>
-	sparse_mat<T, index_t> sparse_mat_rref_kernel(const sparse_mat<T, index_t>& M,
+	sparse_mat<T, index_t> sparse_mat_rref_kernel(
+		const sparse_mat<T, index_t>& M,
 		const std::vector<std::vector<pivot_t<index_t>>>& pivots,
-		const field_t& F, rref_option_t opt) {
+		const field_t& F, rref_option_t opt
+	) {
 		std::vector<pivot_t<index_t>> n_pivots;
 		for (auto& p : pivots)
 			n_pivots.insert(n_pivots.end(), p.begin(), p.end());
