@@ -516,50 +516,48 @@ namespace SparseRREF {
 		rref_option_t opt,
 		int ordering
 	) {
-		bool verbose = opt->verbose;
+		bool 	verbose = opt->verbose,
+				printed = false,
+				parallel;
+		
 		// a non-positive print_step would be an undefined modulo below; take it as
 		// "print every row", which is what the other progress sites do
-		size_t printstep = opt->print_step > 0 ? (size_t)opt->print_step : 1;
 		auto& pool = opt->pool;
 
 		bit_array rowlist(mat.nrow);
 		for (auto [r, c] : pivots)
 			rowlist.insert(r);
 
-		size_t count = 0;
-		bool printed = false;
-		size_t nthreads = pool.get_thread_count();
+		size_t 	count = 0,
+				nthreads = pool.get_thread_count(),
+				printstep = opt->print_step > 0 ? (size_t)opt->print_step : 1,
+				index,
+				nblocks;
+
+		index_t row, col;
+
 		std::vector<index_t> thecol;
 		// the reference time is kept across the whole loop, so that the reported
 		// speed is the average over the rows handled since the last report
 		auto start = SparseRREF::clocknow();
 
-		// OPT: can we parallelize this entire loop? then instead of running
-		// `eliminate` in parallel a bunch of times, we just... do all the stuff
-		// at once.
-		index_t row, col;
+		// every row of thecol is reduced by the same pivot row and only reads
+		// mat[row], so the updates are independent and may run in any order
+		auto eliminate = [&](
+			auto index,
+			auto crow,
+			auto ccol
+		) {
+			const auto r = thecol[index];
 
-		// auto eliminate = [&](
-		// 	auto index,
-		// 	auto crow,
-		// 	auto ccol,
-		// 	auto RR,
-		// 	sparse_mat<T,index_t>& A,
-		// 	std::vector<index_t>& column
-		// ) {
-		// 	const auto r = column[index];
-
-		// 	if constexpr(std::is_same_v<T,bool>) {
-		// 		sparse_vec_add(A[r], A[crow], RR);
-		// 	} else {
-		// 		sparse_vec_sub_mul(A[r], A[crow], *A.find(r, ccol), RR);
-		// 	}
-		// };
+			if constexpr(std::is_same_v<T,bool>) sparse_vec_add(mat[r], mat[crow], F);
+			else sparse_vec_sub_mul(mat[r], mat[crow], *mat.find(r, ccol), F);
+		};
 		
 		for (size_t i = 0; i < pivots.size(); i++) {
-			size_t index = i;
-			if (ordering < 0)
-				index = pivots.size() - 1 - i;
+
+			index = i;
+			if (ordering < 0) index = pivots.size() - 1 - i;
 
 			if (opt->abort) {
 				pool.purge();
@@ -579,30 +577,23 @@ namespace SparseRREF {
 
 			// every row of thecol is reduced by the same pivot row and only reads
 			// mat[row], so the updates are independent and may run in any order
-			auto eliminate = [&](auto j) {
-				const auto r = thecol[j];
-				if constexpr (std::is_same_v<T, bool>) {
-					sparse_vec_add(mat[r], mat[row], F);
-				}
-				else {
-					sparse_vec_sub_mul(mat[r], mat[row], *mat.find(r, col), F);
-				}
-			};
-
-			// Keep the word-size-field crossover. For multiprecision values, estimate
-			// work using both the column length and pivot-row length. Updates read the
-			// same pivot row and write distinct rows, so they can run independently.
-			bool run_serial;
-			size_t nblocks;
+			// auto eliminate = [&](auto j) {
+			// 	const auto r = thecol[j];
+			// 	if constexpr (std::is_same_v<T, bool>) {
+			// 		sparse_vec_add(mat[r], mat[row], F);
+			// 	}
+			// 	else {
+			// 		sparse_vec_sub_mul(mat[r], mat[row], *mat.find(r, col), F);
+			// 	}
+			// };
 
 			// TODO: when is this falsy? Also I think we should include a more
 			// reasonable rows/threads ratio.
 			if constexpr (std::is_arithmetic_v<T>) {
-				run_serial = thecol.size() < TTRATIO * nthreads;
+				parallel = thecol.size() >= TTRATIO * nthreads;
 				nblocks = thecol.size() / 10;
-			}
-			else {
-				run_serial = nthreads == 1 || thecol.size() < 2
+			} else {
+				parallel = nthreads == 1 || thecol.size() >= 2
 					// ceil(cutoff / column_length) avoids overflowing the work product.
 					|| mat[row].nnz() < bignum_inline_work / thecol.size()
 						+ (bignum_inline_work % thecol.size() != 0);
@@ -612,17 +603,21 @@ namespace SparseRREF {
 				const size_t balanced = nthreads > n / 64 ? n : size_t(64) * nthreads;
 				nblocks = std::min(n, std::max(n / 10, balanced));
 			}
-			if (run_serial) {
-				for (size_t j = 0; j < thecol.size(); j++)
-					eliminate(j);
-			}
-			else {
-				// OPT: can we get some more performance here?
-				#pragma omp parallel for schedule(runtime)
-				for (size_t j=0; j < thecol.size(); j++) eliminate(j);
-				// pool.detach_loop<index_t>(0, thecol.size(), eliminate, nblocks);
-				// pool.wait();
-			}
+
+			#pragma omp parallel for schedule(runtime) if(parallel)
+			for (size_t j = 0; j < thecol.size(); j++) eliminate(j, row, col);
+			
+			// if (run_serial) {
+			// 	// for (size_t j = 0; j < thecol.size(); j++) eliminate(j);
+			// 	for (size_t j = 0; j < thecol.size(); j++) eliminate(j, row, col, mat, thecol);
+			// }
+			// else {
+			// 	// OPT: can we get some more performance here?
+			// 	#pragma omp parallel for schedule(runtime)
+			// 	for (size_t j=0; j < thecol.size(); j++) eliminate(j, row, col, mat, thecol);
+			// 	// pool.detach_loop<index_t>(0, thecol.size(), eliminate, nblocks);
+			// 	// pool.wait();
+			// }
 
 			// #pragma omp parallel for schedule(runtime)
 			// for (size_t j = 0; j < thecol.size(); j++) {
@@ -644,15 +639,21 @@ namespace SparseRREF {
 				// 	printed = true;
 				// }
 		}
-		if (printed)
-			progress_end(opt);
+		
+		#ifndef NDEBUG
+			if (printed) progress_end(opt);
+		#endif
 	}
 	
 	// in this version, we compute the transpose inside
 	template <typename T, typename index_t>
-	void triangular_solver(sparse_mat<T, index_t>& mat,
+	void triangular_solver(
+		sparse_mat<T, index_t>& mat,
 		const std::vector<pivot_t<index_t>>& pivots,
-		const field_t& F, rref_option_t opt, int ordering) {
+		const field_t& F,
+		rref_option_t opt,
+		int ordering
+	) {
 
 		auto& pool = opt->pool;
 
@@ -664,9 +665,13 @@ namespace SparseRREF {
 	}
 
 	template <typename T, typename index_t>
-	void triangular_solver(sparse_mat<T, index_t>& mat,
+	void triangular_solver(
+		sparse_mat<T, index_t>& mat,
 		std::vector<std::vector<pivot_t<index_t>>>& pivots,
-		const field_t& F, rref_option_t opt, int ordering) {
+		const field_t& F,
+		rref_option_t opt,
+		int ordering
+	) {
 		std::vector<pivot_t<index_t>> n_pivots;
 		for (auto p : pivots)
 			n_pivots.insert(n_pivots.end(), p.begin(), p.end());
@@ -677,7 +682,9 @@ namespace SparseRREF {
 	template <typename T, typename index_t>
 	sparse_vec<T, index_t> sparse_mat_dot_sparse_vec(
 		const sparse_mat<T, index_t>& mat,
-		const sparse_vec<T, index_t>& vec, const field_t& F) {
+		const sparse_vec<T, index_t>& vec,
+		const field_t& F
+	) {
 
 		sparse_vec<T, index_t> result;
 
