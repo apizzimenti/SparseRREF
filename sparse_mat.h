@@ -519,8 +519,7 @@ namespace SparseRREF {
 		auto& pool = opt->pool;
 
 		bit_array rowlist(mat.nrow);
-		for (auto [r, c] : pivots)
-			rowlist.insert(r);
+		for (auto [r, c] : pivots) rowlist.insert(r);
 
 		size_t 	count = 0,
 				nthreads = omp_get_max_threads(),

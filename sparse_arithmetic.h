@@ -41,7 +41,7 @@ namespace SparseRREF {
 
 			virtual inline void vectorRescale(sparse_vec<T,index_t>& X, const T& a) = 0;
 			virtual inline void vectorAdd(sparse_vec<T,index_t>& X, sparse_vec<T,index_t>& Y) = 0;
-			virtual inline int vectorSubtractAndMultiply(sparse_vec<T,index_t>&X, const sparse_vec<T,index_t>& Y, const T& a) = 0;
+			virtual inline int vectorSubtractAndMultiply(sparse_vec<T,index_t>& X, sparse_vec<T,index_t>& Y, const T& a) = 0;
 	};
 
 
@@ -70,8 +70,8 @@ namespace SparseRREF {
 			}
 
 			inline int vectorSubtractAndMultiply(
-				sparse_vec<T,index_t>&& X,
-				const sparse_vec<T,index_t>&& Y,
+				sparse_vec<T,index_t>& X,
+				sparse_vec<T,index_t>& Y,
 				const T& a
 			) {
 				return snmod_vec_add_mul(X, Y, this->negate(a), this->F);
