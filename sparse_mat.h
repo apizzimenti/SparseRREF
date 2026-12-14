@@ -496,6 +496,151 @@ namespace SparseRREF {
 		return res;
 	}
 
+
+	// upper solver : ordering = -1
+	// lower solver : ordering = 1
+	// tranmat in this version is precomputed
+	template <typename T, typename index_t>
+	void triangular_solver(
+		sparse_mat<T, index_t>& mat,
+		const pivot_transpose_t<index_t>& tranmat,
+		const std::vector<pivot_t<index_t>>& pivots,
+		const field_t& F,
+		rref_option_t opt,
+		int ordering,
+		Arithmetic<T,index_t>* arithmetic
+	) {
+		bool 	verbose = opt->verbose,
+				printed = false,
+				parallel;
+		
+		// a non-positive print_step would be an undefined modulo below; take it as
+		// "print every row", which is what the other progress sites do
+		auto& pool = opt->pool;
+
+		bit_array rowlist(mat.nrow);
+		for (auto [r, c] : pivots)
+			rowlist.insert(r);
+
+		size_t 	count = 0,
+				nthreads = omp_get_max_threads(),
+				printstep = opt->print_step > 0 ? (size_t)opt->print_step : 1,
+				index,
+				nblocks;
+
+		index_t row, col;
+
+		std::vector<index_t> thecol;
+		// the reference time is kept across the whole loop, so that the reported
+		// speed is the average over the rows handled since the last report
+		auto start = SparseRREF::clocknow();
+
+		// every row of thecol is reduced by the same pivot row and only reads
+		// mat[row], so the updates are independent and may run in any order
+		// OPT: have default arithmetic stuff here
+		auto eliminate = [&](
+			auto index,
+			auto& crow,
+			auto& ccol
+		) {
+			const auto r = thecol[index];
+
+			if constexpr(std::is_same_v<T,bool>) sparse_vec_add(mat[r], mat[crow], F);
+			else sparse_vec_sub_mul(mat[r], mat[crow], *mat.find(r, ccol), F);
+		};
+		
+		for (size_t i = 0; i < pivots.size(); i++) {
+
+			index = i;
+			if (ordering < 0) index = pivots.size() - 1 - i;
+
+			if (opt->abort) {
+				pool.purge();
+				pool.wait();
+				// return;
+			}
+			
+			// auto [row, col] = pivots[index];
+			row = pivots[index].r;
+			col = pivots[index].c;
+
+			thecol.clear();
+			for (auto r : tranmat.rows_of(col)) {
+				if (rowlist[r] && r != row)
+					thecol.push_back(r);
+			}
+
+			// every row of thecol is reduced by the same pivot row and only reads
+			// mat[row], so the updates are independent and may run in any order
+			// auto eliminate = [&](auto j) {
+			// 	const auto r = thecol[j];
+			// 	if constexpr (std::is_same_v<T, bool>) {
+			// 		sparse_vec_add(mat[r], mat[row], F);
+			// 	}
+			// 	else {
+			// 		sparse_vec_sub_mul(mat[r], mat[row], *mat.find(r, col), F);
+			// 	}
+			// };
+
+			// TODO: when is this falsy? Also I think we should include a more
+			// reasonable rows/threads ratio.
+			if constexpr (std::is_arithmetic_v<T>) {
+				constexpr int TTRATIO = TASK_THREAD_RATIO;
+				parallel = thecol.size() >= TTRATIO * nthreads;
+				nblocks = thecol.size() / 10;
+			} else {
+				parallel = nthreads == 1 || thecol.size() >= 2
+					// ceil(cutoff / column_length) avoids overflowing the work product.
+					|| mat[row].nnz() < bignum_inline_work / thecol.size()
+						+ (bignum_inline_work % thecol.size() != 0);
+				const size_t n = thecol.size();
+				// At least 64 blocks per worker when possible, then roughly ten rows
+				// per block for tall columns. This form cannot overflow 64 * nthreads.
+				const size_t balanced = nthreads > n / 64 ? n : size_t(64) * nthreads;
+				nblocks = std::min(n, std::max(n / 10, balanced));
+			}
+
+			#pragma omp parallel for schedule(runtime) if(parallel)
+			for (size_t j = 0; j < thecol.size(); j++) eliminate(j, row, col);
+			
+			// if (run_serial) {
+			// 	// for (size_t j = 0; j < thecol.size(); j++) eliminate(j);
+			// 	for (size_t j = 0; j < thecol.size(); j++) eliminate(j, row, col, mat, thecol);
+			// }
+			// else {
+			// 	// OPT: can we get some more performance here?
+			// 	#pragma omp parallel for schedule(runtime)
+			// 	for (size_t j=0; j < thecol.size(); j++) eliminate(j, row, col, mat, thecol);
+			// 	// pool.detach_loop<index_t>(0, thecol.size(), eliminate, nblocks);
+			// 	// pool.wait();
+			// }
+
+			// #pragma omp parallel for schedule(runtime)
+			// for (size_t j = 0; j < thecol.size(); j++) {
+			// 	eliminate(j, row, col, F, mat, thecol);
+			// }
+
+				// count++;
+				// if (verbose && (i % printstep == 0 || i == pivots.size() - 1) && thecol.size() > 1) {
+				// 	auto end = SparseRREF::clocknow();
+				// 	auto now_nnz = mat.nnz();
+				// 	progress(opt, "Row")
+				// 		.add("%zu/%zu", i + 1, pivots.size())
+				// 		.add("  row to eliminate: %zu", thecol.size() - 1)
+				// 		.add("  nnz: %zu", now_nnz)
+				// 		.add("  density: %g%%", density_percent(now_nnz, mat.nrow, mat.ncol))
+				// 		.add("  speed: %g row/s", rate_per_second((double)count, SparseRREF::usedtime(start, end)));
+				// 	start = end;
+				// 	count = 0;
+				// 	printed = true;
+				// }
+		}
+		
+		#ifndef NDEBUG
+			if (printed) progress_end(opt);
+		#endif
+	}
+
 	// upper solver : ordering = -1
 	// lower solver : ordering = 1
 	// tranmat in this version is precomputed
@@ -1288,6 +1433,145 @@ namespace SparseRREF {
 		schur_helper_buffer<T, index_t>& g_helper,
 		size_t n_split,
 		size_t rank,
+		size_t& process,
+		Arithmetic<T,index_t>* arithmetic
+	) {
+
+		const size_t printstep = opt->print_step > 0 ? (size_t)opt->print_step : 1;
+		bool verbose = opt->verbose;
+		auto& pool = opt->pool;
+		std::span<const pivot_t<index_t>> pivots(all_pivots);
+		std::vector<char> mark(mat.nrow, 0); // 1: row already listed, 2: a pivot row of this batch
+		std::vector<pivot_t<index_t>> sub_pivots;
+		std::vector<index_t> leftrows;
+		sub_pivots.reserve(n_split);
+
+		while (pivots.size() >= n_split) {
+			if (opt->abort)
+				return;
+			opt->verbose = false;
+			sub_pivots.assign(pivots.end() - n_split, pivots.end());
+			leftrows.clear();
+			for (auto [r, c] : sub_pivots)
+				mark[r] = 2;
+			for (auto [r, c] : sub_pivots) {
+				for (auto rr : tranmat.rows_of(c)) {
+					if (mark[rr] == 0) {
+						mark[rr] = 1;
+						leftrows.push_back(rr);
+					}
+				}
+			}
+			for (auto rr : leftrows)
+				mark[rr] = 0;
+			for (auto [r, c] : sub_pivots)
+				mark[r] = 0;
+
+			// for printing (the count at this barrier; the tasks below resize rows)
+			size_t now_nnz = mat.nnz();
+			int bitlen_nnz = num_digits(now_nnz) + 1;
+			int bitlen_nrow = num_digits(rank);
+
+			double density = (double)now_nnz / (mat.nrow * mat.ncol);
+			
+			// TODO: make a separate pipeline for ATEAMS++?
+			auto schur_complete_func = schur_strategy_arithmetic<T, index_t>(density);
+
+			std::atomic<size_t> cc = 0;
+
+			// OPT: optimize this loop, too!
+			
+			// pool.detach_blocks<size_t>(
+			// 	0, leftrows.size(), 
+			// 	[&](const size_t s, const size_t e) {
+			// 		auto id = SparseRREF::thread_id();
+			// 		schur_helper<T, index_t> helper(g_helper, id);
+			// 		for (size_t i = s; i < e; i++) {
+			// 			if (opt->abort)
+			// 				return;
+			// 			schur_complete_func(mat, leftrows[i], sub_pivots, F, helper);
+			// 			cc++;
+			// 		}
+			// 	},
+			// 	((n_split < 20 * pool.get_thread_count()) ? 0 : leftrows.size()/10)
+			// );
+
+			#pragma omp parallel for schedule(runtime)
+			for (int i=0; i < leftrows.size(); i++) {
+				auto tid = omp_get_thread_num();
+				schur_helper<T,index_t> helper(g_helper, tid);
+
+				schur_complete_func(mat, leftrows[i], sub_pivots, F, helper, arithmetic);
+			}
+
+			#ifndef NDEBUG
+				if (verbose) {
+					while (cc.load(std::memory_order_relaxed) < leftrows.size()) {
+						if (opt->abort)
+							break; // the wait below drains the pool
+						double status = 1.0 * sub_pivots.size() * cc.load(std::memory_order_relaxed) / leftrows.size();
+						double done = (double)process + status;
+						if (done - tprogress.last_count <= (double)printstep) {
+							if (pool.wait_for(progress_poll_interval))
+								break; // pool idle, no further progress can be reported
+							continue;
+						}
+						auto now = SparseRREF::clocknow();
+						progress(opt, "Row")
+							.add("%*zu/%zu", bitlen_nrow, (size_t)done, rank)
+							.add("  nnz: %*zu", bitlen_nnz, now_nnz)
+							.add("  density: %8.6g%%", density_percent(now_nnz, mat.nrow, mat.ncol))
+							.add("  speed: %6.6g row/s", rate_per_second(done - tprogress.last_count, SparseRREF::usedtime(tprogress.last_time, now)))
+							.add("    ");
+						tprogress.last_time = now;
+						tprogress.last_count = done;
+						tprogress.reported = true;
+					}
+				}
+			#endif
+
+			// pool.wait();
+
+			if (opt->abort) {
+				opt->verbose = verbose;
+				return;
+			}
+
+			// OPT: implement arithmetic stuff here
+			triangular_solver(mat, tranmat, sub_pivots, F, opt, -1);
+			opt->verbose = verbose;
+			process += sub_pivots.size();
+			pivots = pivots.first(pivots.size() - n_split);
+		}
+
+		// the remainder (fewer than n_split pivots) performs the elimination itself, so it is
+		// the only one that can report it; keep the caller's verbosity
+		if (opt->abort)
+			return;
+		sub_pivots.assign(pivots.begin(), pivots.end());
+		// OPT: implement arithmetic stuff here
+		triangular_solver(mat, tranmat, sub_pivots, F, opt, -1);
+		process += sub_pivots.size();
+	}
+
+	// Back substitution in batches of n_split pivots, from the last pivot backwards: each batch
+	// first eliminates its pivot columns from the rows above it (Schur updates, in parallel),
+	// then reduces itself with triangular_solver. This used to recurse once per batch, copying
+	// the remaining pivot list and keeping every level's row set alive until the innermost
+	// level returned (O(rank^2 / n_split) bytes: ~70 MiB at rank 1.4e5); it is now a loop over a
+	// shrinking span that reuses the same containers, with the rows of a batch listed through a
+	// mark array instead of an unordered_set. Same batches, same order, same Schur updates:
+	// the result is identical.
+	template <typename T, typename index_t>
+	void triangular_solver_2_rec(
+		sparse_mat<T, index_t>& mat,
+		const pivot_transpose_t<index_t>& tranmat,
+		const std::vector<pivot_t<index_t>>& all_pivots,
+		const field_t& F,
+		rref_option_t opt,
+		schur_helper_buffer<T, index_t>& g_helper,
+		size_t n_split,
+		size_t rank,
 		size_t& process
 	) {
 
@@ -1412,6 +1696,56 @@ namespace SparseRREF {
 		std::vector<pivot_t<index_t>>& pivots,
 		const field_t& F,
 		rref_option_t opt,
+		schur_helper_buffer<T, index_t>& g_helper,
+		Arithmetic<T,index_t>* arithmetic
+	) {
+
+		auto& pool = opt->pool;
+		// prepare the tmp array
+		auto nthreads = pool.get_thread_count();
+		// schur_helper_buffer<T, index_t> g_helper(nthreads, mat.ncol);
+
+		if (opt->abort)
+			return;
+
+		// built once for all the batches below
+		const auto tranmat = build_pivot_transpose(mat, pivots, pool);
+
+		size_t process = 0;
+		// TODO: better split strategy
+		size_t n_split = std::max(pivots.size() / 128ULL, 1ULL << 10);
+		size_t rank = pivots.size();
+		triangular_progress_t tprogress{ SparseRREF::clocknow(), 0.0, false };
+		triangular_solver_2_rec(mat, tranmat, pivots, F, opt, g_helper, n_split, rank, process, arithmetic);
+
+		// A level can only report while it is still polling, so the tail of the phase
+		// (everything done after the last report) would stay invisible without this.
+		#ifndef NDEBUG
+			if (opt->verbose && pivots.size() >= n_split && rank > tprogress.last_count) {
+				auto now = SparseRREF::clocknow();
+				size_t now_nnz = mat.nnz();
+				int bitlen_nnz = num_digits(now_nnz) + 1;
+				progress(opt, "Row")
+					.add("%*zu/%zu", num_digits(rank), rank, rank)
+					.add("  nnz: %*zu", bitlen_nnz, now_nnz)
+					.add("  density: %8.6g%%", density_percent(now_nnz, mat.nrow, mat.ncol))
+					.add("  speed: %6.6g row/s",
+						rate_per_second(rank - tprogress.last_count, SparseRREF::usedtime(tprogress.last_time, now)))
+					.add("    ");
+				tprogress.reported = true;
+			}
+
+			if (opt->verbose && tprogress.reported)
+				progress_end(opt);
+		#endif
+	}
+
+	template <typename T, typename index_t>
+	void triangular_solver_2(
+		sparse_mat<T, index_t>& mat,
+		std::vector<pivot_t<index_t>>& pivots,
+		const field_t& F,
+		rref_option_t opt,
 		schur_helper_buffer<T, index_t>& g_helper
 	) {
 
@@ -1482,6 +1816,26 @@ namespace SparseRREF {
 
 		// Is passed a helper, so calls the base implementation directly
 		triangular_solver_2<T,index_t>(mat, n_pivots, F, opt, g_helper);
+	}
+
+
+	template <typename T, typename index_t>
+	void triangular_solver_2(
+		sparse_mat<T, index_t>& mat,
+		const std::vector<std::vector<pivot_t<index_t>>>& pivots,
+		const field_t& F,
+		rref_option_t opt,
+		schur_helper_buffer<T, index_t>& g_helper,
+		Arithmetic<T,index_t>* arithmetic
+	) {
+
+		std::vector<pivot_t<index_t>> n_pivots;
+		// the first pivot is the row with only one nonzero value, so there is no need to do the elimination
+		for (size_t i = 1; i < pivots.size(); i++)
+			n_pivots.insert(n_pivots.end(), pivots[i].begin(), pivots[i].end());
+
+		// Is passed a helper, so calls the base implementation directly
+		triangular_solver_2<T,index_t>(mat, n_pivots, F, opt, g_helper, arithmetic);
 	}
 
 	template <typename T, typename index_t>
@@ -2125,9 +2479,9 @@ namespace SparseRREF {
 			rank += n_pivots.size();
 		}
 
-		if (opt->verbose)
-			progress_message(opt, "\n** Rank: %zu nnz: %zu\n", (size_t)rank, mat.nnz());
-
+		#ifndef NDEBUG
+			if (opt->verbose) progress_message(opt, "\n** Rank: %zu nnz: %zu\n", (size_t)rank, mat.nnz());
+		#endif
 		return pivots;
 	}
 
@@ -2635,7 +2989,7 @@ namespace SparseRREF {
 				progress_message(opt, "\n>> Reverse solving: \n");
 			// triangular_solver(mat, pivots, F, opt, -1);
 			// triangular_solver_2(mat, pivots, F, opt)
-			triangular_solver_2(mat, pivots, F, opt, g_helper);
+			triangular_solver_2<T,index_t>(mat, pivots, F, opt, g_helper, arithmetic);
 		}
 
 		return pivots;
