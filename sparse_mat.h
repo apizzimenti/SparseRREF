@@ -545,8 +545,8 @@ namespace SparseRREF {
 		) {
 			const auto r = thecol[index];
 
-			if constexpr(std::is_same_v<T,bool>) sparse_vec_add(mat[r], mat[crow], F);
-			else sparse_vec_sub_mul(mat[r], mat[crow], *mat.find(r, ccol), F);
+			if constexpr(std::is_same_v<T,bool>) arithmetic->vectorAdd(mat[r], mat[crow]);
+			else arithmetic->vectorSubtractAndMultiply(mat[r], mat[crow], *mat.find(r, ccol));
 		};
 		
 		for (size_t i = 0; i < pivots.size(); i++) {
@@ -2248,7 +2248,7 @@ namespace SparseRREF {
 			for (int i=0; i < n_pivots.size(); i++) {
 				const auto& [r, c] = n_pivots[i];
 				T scalar = arithmetic->invert(*mat.find(r,c));
-				arithmetic->rescale(mat[r], scalar);
+				arithmetic->vectorRescale(mat[r], scalar);
 				mat[r].reserve(mat[r].nnz());
 			}
 
