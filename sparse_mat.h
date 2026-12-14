@@ -1882,21 +1882,21 @@ namespace SparseRREF {
 			// pool.wait();
 
 			// FIXME: doing some arithmetic here
-			#pragma omp parallel for schedule(runtime)
-			for (int i=0; i < n_pivots.size(); i++) {
-				const auto& [r, c] = n_pivots[i];
-				T scalar = scalar_inv(*mat.find(r, c), F);
-				sparse_vec_rescale(mat[r], scalar, F);
-				mat[r].reserve(mat[r].nnz());
-			}
-
 			// #pragma omp parallel for schedule(runtime)
 			// for (int i=0; i < n_pivots.size(); i++) {
 			// 	const auto& [r, c] = n_pivots[i];
-			// 	T scalar = arithmetic->invert(*mat.find(r,c));
-			// 	arithmetic->rescale(mat[r], scalar);
+			// 	T scalar = scalar_inv(*mat.find(r, c), F);
+			// 	sparse_vec_rescale(mat[r], scalar, F);
 			// 	mat[r].reserve(mat[r].nnz());
 			// }
+
+			#pragma omp parallel for schedule(runtime)
+			for (int i=0; i < n_pivots.size(); i++) {
+				const auto& [r, c] = n_pivots[i];
+				T scalar = arithmetic->invert(*mat.find(r,c));
+				arithmetic->rescale(mat[r], scalar);
+				mat[r].reserve(mat[r].nnz());
+			}
 
 			// OPT: can we make this loop parallel too?
 			size_t n_leftrows = 0;
