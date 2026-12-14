@@ -1882,7 +1882,7 @@ namespace SparseRREF {
 			// pool.wait();
 
 			// FIXME: doing some arithmetic here
-			// #pragma omp parallel for schedule(runtime)
+			#pragma omp parallel for schedule(runtime)
 			for (int i=0; i < n_pivots.size(); i++) {
 				const auto& [r, c] = n_pivots[i];
 				T scalar = scalar_inv(*mat.find(r, c), F);

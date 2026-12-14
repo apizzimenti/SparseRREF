@@ -33,11 +33,6 @@ namespace SparseRREF {
 
 			virtual inline T negate(const T& a) = 0;
 			virtual inline T invert(const T& a) = 0;
-
-			virtual inline void rescale(sparse_vec<T,index_t>& X, const T& a) {
-				if (a == 1) return;
-				for (size_t i=0; i < X.nnz(); i++) X.entries[i] = this->multiply(a, X.entries[i]);
-			}
 	};
 
 
@@ -55,10 +50,10 @@ namespace SparseRREF {
 			inline T negate(const T& a) { return this->negation[a]; }
 			inline T invert(const T& a) { return this->inversion[a]; }
 
-			inline void rescale (sparse_vec<T,index_t>& X, const T& a) override {
-				if (a == 1) return;
-				for (size_t i=0; i < X.nnz(); i++) X.entries[i] = this->multiply(a, X.entries[i]);
-			}
+			// inline void rescale (sparse_vec<T,index_t>& X, const T& a) override {
+			// 	if (a == 1) return;
+			// 	for (size_t i=0; i < X.nnz(); i++) X.entries[i] = this->multiply(a, X.entries[i]);
+			// }
 	};
 
 
@@ -78,9 +73,9 @@ namespace SparseRREF {
 		inline T negate(const T& a) { return scalar_neg(a, this->F.mod); }
 		inline T invert(const T& a) { return scalar_inv(a, this->F.mod); }
 
-		inline void rescale(sparse_vec<T,index_t>& X, const T& a) override {
-			sparse_vec_rescale(X, a, this->F);
-		}
+		// inline void rescale(sparse_vec<T,index_t>& X, const T& a) override {
+		// 	sparse_vec_rescale(X, a, this->F);
+		// }
 	};
 }
 
