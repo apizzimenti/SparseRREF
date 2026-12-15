@@ -1500,31 +1500,31 @@ namespace SparseRREF {
 				schur_complete_func(mat, leftrows[i], sub_pivots, F, helper, arithmetic);
 			}
 
-			#ifndef NDEBUG
-				if (verbose) {
-					while (cc.load(std::memory_order_relaxed) < leftrows.size()) {
-						if (opt->abort)
-							break; // the wait below drains the pool
-						double status = 1.0 * sub_pivots.size() * cc.load(std::memory_order_relaxed) / leftrows.size();
-						double done = (double)process + status;
-						if (done - tprogress.last_count <= (double)printstep) {
-							if (pool.wait_for(progress_poll_interval))
-								break; // pool idle, no further progress can be reported
-							continue;
-						}
-						auto now = SparseRREF::clocknow();
-						progress(opt, "Row")
-							.add("%*zu/%zu", bitlen_nrow, (size_t)done, rank)
-							.add("  nnz: %*zu", bitlen_nnz, now_nnz)
-							.add("  density: %8.6g%%", density_percent(now_nnz, mat.nrow, mat.ncol))
-							.add("  speed: %6.6g row/s", rate_per_second(done - tprogress.last_count, SparseRREF::usedtime(tprogress.last_time, now)))
-							.add("    ");
-						tprogress.last_time = now;
-						tprogress.last_count = done;
-						tprogress.reported = true;
-					}
-				}
-			#endif
+			// #ifndef NDEBUG
+			// 	if (verbose) {
+			// 		while (cc.load(std::memory_order_relaxed) < leftrows.size()) {
+			// 			if (opt->abort)
+			// 				break; // the wait below drains the pool
+			// 			double status = 1.0 * sub_pivots.size() * cc.load(std::memory_order_relaxed) / leftrows.size();
+			// 			double done = (double)process + status;
+			// 			if (done - tprogress.last_count <= (double)printstep) {
+			// 				if (pool.wait_for(progress_poll_interval))
+			// 					break; // pool idle, no further progress can be reported
+			// 				continue;
+			// 			}
+			// 			auto now = SparseRREF::clocknow();
+			// 			progress(opt, "Row")
+			// 				.add("%*zu/%zu", bitlen_nrow, (size_t)done, rank)
+			// 				.add("  nnz: %*zu", bitlen_nnz, now_nnz)
+			// 				.add("  density: %8.6g%%", density_percent(now_nnz, mat.nrow, mat.ncol))
+			// 				.add("  speed: %6.6g row/s", rate_per_second(done - tprogress.last_count, SparseRREF::usedtime(tprogress.last_time, now)))
+			// 				.add("    ");
+			// 			tprogress.last_time = now;
+			// 			tprogress.last_count = done;
+			// 			tprogress.reported = true;
+			// 		}
+			// 	}
+			// #endif
 
 			// pool.wait();
 
@@ -1638,31 +1638,31 @@ namespace SparseRREF {
 				schur_complete_func(mat, leftrows[i], sub_pivots, F, helper);
 			}
 
-			#ifndef NDEBUG
-				if (verbose) {
-					while (cc.load(std::memory_order_relaxed) < leftrows.size()) {
-						if (opt->abort)
-							break; // the wait below drains the pool
-						double status = 1.0 * sub_pivots.size() * cc.load(std::memory_order_relaxed) / leftrows.size();
-						double done = (double)process + status;
-						if (done - tprogress.last_count <= (double)printstep) {
-							if (pool.wait_for(progress_poll_interval))
-								break; // pool idle, no further progress can be reported
-							continue;
-						}
-						auto now = SparseRREF::clocknow();
-						progress(opt, "Row")
-							.add("%*zu/%zu", bitlen_nrow, (size_t)done, rank)
-							.add("  nnz: %*zu", bitlen_nnz, now_nnz)
-							.add("  density: %8.6g%%", density_percent(now_nnz, mat.nrow, mat.ncol))
-							.add("  speed: %6.6g row/s", rate_per_second(done - tprogress.last_count, SparseRREF::usedtime(tprogress.last_time, now)))
-							.add("    ");
-						tprogress.last_time = now;
-						tprogress.last_count = done;
-						tprogress.reported = true;
-					}
-				}
-			#endif
+			// #ifndef NDEBUG
+			// 	if (verbose) {
+			// 		while (cc.load(std::memory_order_relaxed) < leftrows.size()) {
+			// 			if (opt->abort)
+			// 				break; // the wait below drains the pool
+			// 			double status = 1.0 * sub_pivots.size() * cc.load(std::memory_order_relaxed) / leftrows.size();
+			// 			double done = (double)process + status;
+			// 			if (done - tprogress.last_count <= (double)printstep) {
+			// 				if (pool.wait_for(progress_poll_interval))
+			// 					break; // pool idle, no further progress can be reported
+			// 				continue;
+			// 			}
+			// 			auto now = SparseRREF::clocknow();
+			// 			progress(opt, "Row")
+			// 				.add("%*zu/%zu", bitlen_nrow, (size_t)done, rank)
+			// 				.add("  nnz: %*zu", bitlen_nnz, now_nnz)
+			// 				.add("  density: %8.6g%%", density_percent(now_nnz, mat.nrow, mat.ncol))
+			// 				.add("  speed: %6.6g row/s", rate_per_second(done - tprogress.last_count, SparseRREF::usedtime(tprogress.last_time, now)))
+			// 				.add("    ");
+			// 			tprogress.last_time = now;
+			// 			tprogress.last_count = done;
+			// 			tprogress.reported = true;
+			// 		}
+			// 	}
+			// #endif
 
 			// pool.wait();
 
@@ -3370,6 +3370,40 @@ namespace SparseRREF {
 				}
 			}
 		}
+
+		// constexpr int TTRATIO = TASK_THREAD_RATIO;
+		// bool parallelpivs = pivots.size() >= TTRATIO*omp_get_max_threads();
+		// bool parallelnonpivs = nonpivs.size() >= TTRATIO*omp_get_max_threads();
+
+		// #pragma omp parallel for schedule(runtime) if(parallelpivs)
+		// for (int i=0; i < pivots.size(); i++) {
+		// 	auto& r = pivots[i].r;
+		// 	auto& c = pivots[i].c;
+
+		// 	K[c] = M[r];
+		// 	*K[c].find(c) = (T)0;
+		// 	K[c].canonicalize();
+		// 	nonpivs[c] = sv;
+		// }
+
+		// std::erase_if(nonpivs, [](index_t i) { return i == sv; });
+
+	
+		// #pragma omp parallel for schedule(runtime) if(parallelnonpivs)
+		// for (int i=0; i < nonpivs.size(); i++) {
+		// 	nonpivs_ord[nonpivs[i]] = (index_t)i;
+		// 	K[nonpivs[i]].push_back((index_t)i, m1);
+		// }
+
+		// #pragma omp parallel for schedule(runtime) if(parallelpivs)
+		// for (int i=0; i < pivots.size(); i++) {
+		// 	index_t r = pivots[i].r, c = pivots[i].c;
+
+		// 	for (size_t j=0; j < K[c].nnz(); j++) {
+		// 		K[c](j) = nonpivs_ord[K[c](j)];
+		// 	}
+		// }
+
 		// for (auto [r, c] : pivots) {
 		// 	for (size_t j = 0; j < K[c].nnz(); j++)
 		// 		K[c](j) = nonpivs_ord[K[c](j)];
