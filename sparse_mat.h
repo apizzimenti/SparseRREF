@@ -445,6 +445,7 @@ namespace SparseRREF {
 						my[o]++;
 				}
 			};
+
 		auto write_block = [&](const auto& lookup, const size_t blk) {
 			for (size_t i = blks.start(blk); i < blks.end(blk); i++) {
 				const auto r = pivots[i].r;
@@ -455,6 +456,7 @@ namespace SparseRREF {
 				}
 			}
 			};
+			
 		auto prefix = [&]() {
 			size_t nnz = 0;
 			for (size_t o = 0; o < rank; o++) {
@@ -479,8 +481,7 @@ namespace SparseRREF {
 			prefix();
 			pool.detach_sequence(0, nblk, [&](const size_t blk) { write_block(lookup, blk); });
 			pool.wait();
-		}
-		else {
+		} else {
 			auto lookup = [&](const index_t c) -> size_t {
 				if (!((bits[(size_t)c >> 6] >> ((size_t)c & 63)) & 1ull))
 					return rank; // not a pivot column, never queried
@@ -548,10 +549,11 @@ namespace SparseRREF {
 			else arithmetic->vectorSubtractAndMultiply(mat[r], mat[crow], *mat.find(r, ccol));
 		};
 		
+
 		for (size_t i = 0; i < pivots.size(); i++) {
 
 			index = i;
-			if (ordering < 0) index = pivots.size() - 1 - i;
+			if (ordering < 0) index = pivots.size()-1-i;
 
 			if (opt->abort) {
 				pool.purge();
@@ -1153,9 +1155,9 @@ namespace SparseRREF {
 	// pivot column is rejected with one read of a small array before the set is consulted. The dense
 	// case uses an empty filter, so its loop compiles to exactly what it was before.
 	struct no_pivot_filter {
-		bool absent(const size_t) const { return false; }
-		void add(const size_t) {}
-		void remove(const size_t) {}
+		inline bool absent(const size_t) const { return false; }
+		inline void add(const size_t) {}
+		inline void remove(const size_t) {}
 	};
 
 	template <size_t buffer_bit>
@@ -1163,9 +1165,9 @@ namespace SparseRREF {
 		static constexpr size_t buffer_size = (size_t)1 << buffer_bit;
 		std::array<size_t, buffer_size> buffer = { 0 };
 
-		bool absent(const size_t c) const { return buffer[c % buffer_size] == 0; }
-		void add(const size_t ind) { buffer[ind % buffer_size]++; }
-		void remove(const size_t ind) { buffer[ind % buffer_size]--; }
+		inline bool absent(const size_t& c) const { return buffer[c % buffer_size] == 0; }
+		inline void add(const size_t& ind) { buffer[ind % buffer_size]++; }
+		inline void remove(const size_t& ind) { buffer[ind % buffer_size]--; }
 	};
 
 	// make sure nonzero_c and tmpvec are cleared before calling this function
@@ -1265,9 +1267,7 @@ namespace SparseRREF {
 		schur_helper<T, index_t>& helper,
 		Arithmetic<T,index_t>* arithmetic
 	) {
-
-		if (mat[k].nnz() == 0)
-			return;
+		if (mat[k].nnz() == 0) return;
 
 		T* tmpvec = helper.cache_densed_vec;
 		auto& nonzero_c = *helper.nonzero_c;
@@ -1283,9 +1283,9 @@ namespace SparseRREF {
 
 		ulong e_pr;
 		auto pp = F.get_prime();
+
 		for (const auto& [r, c] : pivots) {
-			if (filter.absent(c) || !nonzero_c.test(c))
-				continue;
+			if (filter.absent(c) || !nonzero_c.test(c)) continue;
 
 			T entry = tmpvec[c];
 			add_list.clear();
@@ -1293,18 +1293,14 @@ namespace SparseRREF {
 			
 			for (const auto& [ind, val] : mat[r]) {
 				bool old_c = tmpvec[ind] == 0;
+
 				tmpvec[ind] = arithmetic->subtract(
 					tmpvec[ind],
 					arithmetic->multiply(entry, val)
 				);
 
-				if (tmpvec[ind] == 0) {
-					remove_list.push_back(ind);
-				}
-				else {
-					if (old_c)
-						add_list.push_back(ind);
-				}
+				if (tmpvec[ind] == 0) { remove_list.push_back(ind); }
+				else { if (old_c) add_list.push_back(ind); }
 			}
 
 			for (auto ind : add_list) {
@@ -1322,6 +1318,7 @@ namespace SparseRREF {
 		if (mat[k].alloc() < nnz) {
 			mat[k].reserve(nnz, false);
 		}
+
 		mat[k].resize(nnz);
 		nonzero_c.nonzero_and_clear(mat[k].indices, tmpvec, mat[k].entries);
 	}
@@ -1446,13 +1443,14 @@ namespace SparseRREF {
 		sub_pivots.reserve(n_split);
 
 		while (pivots.size() >= n_split) {
-			if (opt->abort)
-				return;
+			if (opt->abort) return;
 			opt->verbose = false;
+
 			sub_pivots.assign(pivots.end() - n_split, pivots.end());
 			leftrows.clear();
-			for (auto [r, c] : sub_pivots)
-				mark[r] = 2;
+
+			for (auto [r, c] : sub_pivots) mark[r] = 2;
+
 			for (auto [r, c] : sub_pivots) {
 				for (auto rr : tranmat.rows_of(c)) {
 					if (mark[rr] == 0) {
@@ -1461,10 +1459,9 @@ namespace SparseRREF {
 					}
 				}
 			}
-			for (auto rr : leftrows)
-				mark[rr] = 0;
-			for (auto [r, c] : sub_pivots)
-				mark[r] = 0;
+
+			for (auto rr : leftrows) mark[rr] = 0;
+			for (auto [r, c] : sub_pivots) mark[r] = 0;
 
 			// for printing (the count at this barrier; the tasks below resize rows)
 			size_t now_nnz = mat.nnz();
@@ -3265,13 +3262,13 @@ namespace SparseRREF {
 	sparse_mat<T, index_t> sparse_mat_rref_kernel(
 		const sparse_mat<T, index_t>& M,
 		const std::vector<pivot_t<index_t>>& pivots,
-		const field_t& F, rref_option_t opt
+		const field_t& F,
+		rref_option_t opt
 	) {
 
 		auto rank = pivots.size();
 
-		if (rank == M.ncol)
-			return sparse_mat<T, index_t>();
+		if (rank == M.ncol) return sparse_mat<T, index_t>();
 
 		// just a warning, the kernel is not correct if the backward substitution was skipped
 		if (!opt->is_back_sub) {
@@ -3279,10 +3276,14 @@ namespace SparseRREF {
 				<< "the pivot submatrix is only upper triangular and the result is not a kernel of "
 				<< "the input" << std::endl;
 		}
-
+		
+		// Since the input matrix is reduced, every pivot row has a leading 1;
+		// sv/m1 are just -1.
 		constexpr index_t sv = index_sval<index_t>();
 		T m1 = scalar_neg((T)1, F);
 
+		// Initialize an empty matrix into which we'll put the columns forming
+		// a basis for the kernel of M.
 		sparse_mat<T, index_t> K(M.ncol, M.ncol - rank);
 
 		auto nonpivs = perm_init((index_t)M.ncol);
