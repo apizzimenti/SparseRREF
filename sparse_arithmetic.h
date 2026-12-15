@@ -20,11 +20,6 @@ namespace SparseRREF {
 	template <typename T, typename index_t>
 	struct Arithmetic {
 		public:
-			Table<T> addition;
-			Table<T> multiplication;
-			Lookup<T> negation;
-			Lookup<T> inversion;
-
 			field_t F;
 
 			Arithmetic() { };
@@ -56,10 +51,10 @@ namespace SparseRREF {
 			inline T subtract(const T& a, const T& b) { return _nmod_sub(a, b, this->F.mod); }
 
 			inline T multiply(const T& a, const T& b) { return nmod_mul(a, b, this->F.mod); }
-			inline T multiply(const T& a, const T& b, const T& precomp) { return n_mulmod_shoup(a, b, precomp, this->F.mod); }
+			inline T multiply(const T& a, const T& b, const T& precomp) { return n_mulmod_shoup(a, b, precomp, this->F.get_prime()); }
 
-			inline T negate(const T& a) { return scalar_neg(a, this->F.mod); }
-			inline T invert(const T& a) { return scalar_inv(a, this->F.mod); }
+			inline T negate(const T& a) { return scalar_neg(a, this->F); }
+			inline T invert(const T& a) { return scalar_inv(a, this->F); }
 
 			inline void vectorRescale(sparse_vec<T,index_t>& u, const T& a) {
 				sparse_vec_rescale(u, a, this->F);

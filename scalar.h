@@ -581,7 +581,7 @@ namespace SparseRREF {
 			return *this;
 		}
 
-		ulong get_prime() const { return mod.n; }
+		inline ulong get_prime() const { return mod.n; }
 	};
 
 	// scalar
