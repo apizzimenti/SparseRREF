@@ -545,8 +545,8 @@ namespace SparseRREF {
 		) {
 			const auto r = thecol[index];
 
-			if constexpr(std::is_same_v<T,bool>) arithmetic->vectorAdd(mat[r], mat[crow]);
-			else arithmetic->vectorSubtractAndMultiply(mat[r], mat[crow], *mat.find(r, ccol));
+			if constexpr(std::is_same_v<T,bool>) arithmetic->vectorAdd(mat[r], mat[crow], F);
+			else arithmetic->vectorSubtractAndMultiply(mat[r], mat[crow], *mat.find(r, ccol), F);
 		};
 		
 
@@ -654,7 +654,7 @@ namespace SparseRREF {
 		rref_option_t opt,
 		int ordering
 	) {
-		FLINT<T,index_t> math(F);
+		FLINT<T,index_t> math;
 		triangular_solver<T,index_t>(
 			mat,
 			tranmat,
@@ -1241,7 +1241,8 @@ namespace SparseRREF {
 
 				tmpvec[ind] = arithmetic->subtract(
 					tmpvec[ind],
-					arithmetic->multiply(entry, val, e_pr)
+					arithmetic->multiply(entry, val, e_pr, F),
+					F
 				);
 
 				if (tmpvec[ind] == 0) { remove_list.push_back(ind); }
@@ -1282,7 +1283,7 @@ namespace SparseRREF {
 		const field_t& F,
 		schur_helper<T, index_t>& helper
 	) {
-		FLINT<T,index_t> math(F);
+		FLINT<T,index_t> math;
 		schur_complete<T,index_t>(mat, k, pivots, F, helper, &math);
 	}
 
@@ -1348,7 +1349,7 @@ namespace SparseRREF {
 		const field_t& F,
 		schur_helper<T,index_t>& helper
 	) {
-		FLINT<T,index_t> math(F);
+		FLINT<T,index_t> math;
 		schur_complete_buffer(mat, k, pivots, F, helper, &math);
 	}
 
@@ -1543,7 +1544,7 @@ namespace SparseRREF {
 		size_t rank,
 		size_t& process
 	) {
-		FLINT<T,index_t> math(F);
+		FLINT<T,index_t> math;
 		triangular_solver_2_rec<T,index_t>(
 			mat,
 			tranmat,
@@ -1753,7 +1754,7 @@ namespace SparseRREF {
 		rref_option_t opt,
 		schur_helper_buffer<T, index_t>& g_helper
 	) {
-		FLINT<T,index_t> math(F);
+		FLINT<T,index_t> math;
 		triangular_solver_2<T,index_t>(mat, pivots, F, opt, g_helper, &math);
 	}
 
@@ -1795,7 +1796,7 @@ namespace SparseRREF {
 		rref_option_t opt,
 		schur_helper_buffer<T, index_t>& g_helper
 	) {
-		FLINT<T,index_t> math(F);
+		FLINT<T,index_t> math;
 		triangular_solver_2(mat, pivots, F, opt, g_helper, &math);
 		// std::vector<pivot_t<index_t>> n_pivots;
 		// // the first pivot is the row with only one nonzero value, so there is no need to do the elimination
@@ -2208,8 +2209,8 @@ namespace SparseRREF {
 			#pragma omp parallel for schedule(runtime)
 			for (int i=0; i < n_pivots.size(); i++) {
 				const auto& [r, c] = n_pivots[i];
-				T scalar = arithmetic->invert(*mat.find(r,c));
-				arithmetic->vectorRescale(mat[r], scalar);
+				T scalar = arithmetic->invert(*mat.find(r,c), F);
+				arithmetic->vectorRescale(mat[r], scalar, F);
 				mat[r].reserve(mat[r].nnz());
 			}
 
@@ -2457,7 +2458,7 @@ namespace SparseRREF {
 		rref_option_t opt,
 		schur_helper_buffer<T, index_t>& g_helper
 	) {
-		FLINT<T,index_t> math(F);
+		FLINT<T,index_t> math;
 		sparse_mat_rref_forward<T,index_t>(submat, F, opt, g_helper, &math);
 	}
 
@@ -2872,7 +2873,7 @@ namespace SparseRREF {
 	) {
 		sparse_mat<T, index_t>& mat = submat.get_mat();
 		schur_helper_buffer<T, index_t> g_helper(opt->pool.get_thread_count(), mat.ncol);
-		FLINT<T,index_t> math(F);
+		FLINT<T,index_t> math;
 		return sparse_mat_rref_forward<T, index_t>(submat, F, opt, g_helper, &math);
 	}
 
@@ -2887,7 +2888,7 @@ namespace SparseRREF {
 		rref_option_t opt,
 		schur_helper_buffer<T, index_t>& g_helper
 	) {
-		FLINT<T,index_t> math(F);
+		FLINT<T,index_t> math;
 		return sparse_mat_rref_forward<T, index_t>(sparse_mat_subview<T, index_t>(mat), F, opt, g_helper, &math);
 	}
 
@@ -2956,7 +2957,7 @@ namespace SparseRREF {
 		rref_option_t opt,
 		schur_helper_buffer<T, index_t>& g_helper
 	) {
-		FLINT<T,index_t> math(F);
+		FLINT<T,index_t> math;
 		return sparse_mat_rref<T,index_t>(mat, F, opt, g_helper, &math);
 	}
 
