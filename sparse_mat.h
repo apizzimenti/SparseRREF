@@ -473,24 +473,52 @@ namespace SparseRREF {
 			auto lookup = [&](const index_t c) -> size_t {
 				const auto o = ord[(size_t)c];
 				return (o == index_sval<index_t>()) ? rank : (size_t)o;
-				};
-			pool.detach_sequence(0, nblk, [&](const size_t blk) { count_block(lookup, blk); });
-			pool.wait();
-			prefix();
-			pool.detach_sequence(0, nblk, [&](const size_t blk) { write_block(lookup, blk); });
-			pool.wait();
+			};
+			// pool.detach_sequence(0, nblk, [&](const size_t blk) { count_block(lookup, blk); });
+			// pool.wait();
+			// prefix();
+			// pool.detach_sequence(0, nblk, [&](const size_t blk) { write_block(lookup, blk); });
+			// pool.wait();
+
+			#pragma omp parallel
+			{
+				#pragma omp for schedule(runtime)
+				for (int blk=0; blk < nblk; blk++) count_block(lookup, blk);
+
+				#pragma omp single
+				{
+					prefix();
+				}
+
+				#pragma omp for schedule(runtime)
+				for (int blk=0; blk < nblk; blk++) write_block(lookup, blk);
+			}
 		}
 		else {
 			auto lookup = [&](const index_t c) -> size_t {
 				if (!((bits[(size_t)c >> 6] >> ((size_t)c & 63)) & 1ull))
 					return rank; // not a pivot column, never queried
 				return (size_t)(std::lower_bound(res.cols.begin(), res.cols.end(), c) - res.cols.begin());
-				};
-			pool.detach_sequence(0, nblk, [&](const size_t blk) { count_block(lookup, blk); });
-			pool.wait();
-			prefix();
-			pool.detach_sequence(0, nblk, [&](const size_t blk) { write_block(lookup, blk); });
-			pool.wait();
+			};
+			// pool.detach_sequence(0, nblk, [&](const size_t blk) { count_block(lookup, blk); });
+			// pool.wait();
+			// prefix();
+			// pool.detach_sequence(0, nblk, [&](const size_t blk) { write_block(lookup, blk); });
+			// pool.wait();
+
+			#pragma omp parallel
+			{
+				#pragma omp for schedule(runtime)
+				for (int blk=0; blk < nblk; blk++) count_block(lookup, blk);
+
+				#pragma omp single
+				{
+					prefix();
+				}
+
+				#pragma omp for schedule(runtime)
+				for (int blk=0; blk < nblk; blk++) write_block(lookup, blk);
+			}
 		}
 
 		return res;
@@ -1091,7 +1119,6 @@ namespace SparseRREF {
 					#else
 						tmpvec[ind] = _nmod_sub(tmpvec[ind], n_mulmod_shoup(entry, val, e_pr, pp), F.mod);
 					#endif
-
 
 				} else if constexpr (std::is_same_v<T, rat_t>) {
 					tmpvec[ind] -= entry * val;
