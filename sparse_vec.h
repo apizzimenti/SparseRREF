@@ -18,14 +18,13 @@ namespace SparseRREF {
 	template <typename index_t> using sfmpq_vec = sparse_vec<rat_t, index_t>;
 
 	template <typename index_t, typename T>
-	inline void sparse_vec_rescale(sparse_vec<T, index_t>& vec, const T& scalar, const field_t& F) {
+	static inline void sparse_vec_rescale(sparse_vec<T, index_t>& vec, const T& scalar, const nmod_t& mod) {
 		if (scalar == 1)
 			return;
 		if constexpr (std::is_same_v<T, ulong>) {
-			auto pp = F.get_prime();
-			ulong e_pr = n_mulmod_precomp_shoup(scalar, pp);
+			ulong e_pr = n_mulmod_precomp_shoup(scalar, mod.n);
 			for (size_t i = 0; i < vec.nnz(); i++)
-				vec.entries[i] = n_mulmod_shoup(scalar, vec.entries[i], e_pr, pp);
+				vec.entries[i] = n_mulmod_shoup(scalar, vec.entries[i], e_pr, mod.n);
 		}
 		else if constexpr (Flint::IsOneOf<T, int_t, rat_t>) {
 			for (size_t i = 0; i < vec.nnz(); i++)
@@ -33,33 +32,36 @@ namespace SparseRREF {
 		}
 	}
 
+	template <typename index_t, typename T>
+	static inline void sparse_vec_rescale(sparse_vec<T, index_t>& vec, const T& scalar, const field_t& F) {
+		sparse_vec_rescale(vec, scalar, F.mod);
+	}
+
 	template <typename index_t>
-	void sparse_vec_rescale(sparse_vec<bool, index_t>& vec, const bool scalar, const field_t& F) {
+	static inline void sparse_vec_rescale(sparse_vec<bool, index_t>& vec, const bool scalar, const field_t& F) {
 		if (scalar == false)
 			vec.zero();
 	}
 
 	// we assume that vec and src are sorted, and the result is also sorted
 	template <typename index_t>
-	int snmod_vec_add_mul(
+	static inline int snmod_vec_add_mul(
 		snmod_vec<index_t>& vec,
 		const snmod_vec<index_t>& src,
 		const ulong a,
-		const field_t& F
+		const nmod_t& mod
 	) {
 		if (src.nnz() == 0)
 			return 0;
 
-		auto p = F.mod;
-
 		if (vec.nnz() == 0) {
 			vec = src;
-			sparse_vec_rescale(vec, a, F);
+			sparse_vec_rescale(vec, a, mod);
 			return 0;
 		}
 
 		ulong na = a;
-		ulong na_pr = n_mulmod_precomp_shoup(na, p.n);
+		ulong na_pr = n_mulmod_precomp_shoup(na, mod.n);
 
 		size_t ptr1 = vec.nnz();
 		size_t ptr2 = src.nnz();
@@ -74,7 +76,7 @@ namespace SparseRREF {
 			if (vec(ptr1 - 1) == src(ptr2 - 1)) {
 				auto entry =
 					_nmod_add(vec[ptr1 - 1],
-						n_mulmod_shoup(na, src[ptr2 - 1], na_pr, p.n), p);
+						n_mulmod_shoup(na, src[ptr2 - 1], na_pr, mod.n), mod);
 				if (entry != 0) {
 					vec(ptr - 1) = vec(ptr1 - 1);
 					vec[ptr - 1] = entry;
@@ -85,7 +87,7 @@ namespace SparseRREF {
 			}
 			else if (vec(ptr1 - 1) < src(ptr2 - 1)) {
 				vec(ptr - 1) = src(ptr2 - 1);
-				vec[ptr - 1] = n_mulmod_shoup(na, src[ptr2 - 1], na_pr, p.n);
+				vec[ptr - 1] = n_mulmod_shoup(na, src[ptr2 - 1], na_pr, mod.n);
 				ptr2--;
 				ptr--;
 			}
@@ -98,7 +100,7 @@ namespace SparseRREF {
 		}
 		while (ptr2 > 0) {
 			vec(ptr - 1) = src(ptr2 - 1);
-			vec[ptr - 1] = n_mulmod_shoup(na, src[ptr2 - 1], na_pr, p.n);
+			vec[ptr - 1] = n_mulmod_shoup(na, src[ptr2 - 1], na_pr, mod.n);
 			ptr2--;
 			ptr--;
 		}
@@ -118,6 +120,19 @@ namespace SparseRREF {
 
 		return 0;
 	}
+
+
+	// we assume that vec and src are sorted, and the result is also sorted
+	template <typename index_t>
+	static inline int snmod_vec_add_mul(
+		snmod_vec<index_t>& vec,
+		const snmod_vec<index_t>& src,
+		const ulong a,
+		const field_t& F
+	) {
+		return snmod_vec_add_mul(vec, src, a, F.mod);
+	}
+
 
 	template <typename index_t, bool dir>
 	int sfmpq_vec_addsub_mul(sfmpq_vec<index_t>& vec, const sfmpq_vec<index_t>& src, const rat_t& a) {
@@ -194,7 +209,7 @@ namespace SparseRREF {
 
 	// it is just symmetric difference for bool vectors
 	template <typename index_t>
-	int sparse_vec_add(sparse_vec<bool, index_t>& vec, sparse_vec<bool, index_t>& src, const field_t& F) {
+	static inline int sparse_vec_add(sparse_vec<bool, index_t>& vec, sparse_vec<bool, index_t>& src, const field_t& F) {
 		if (src.nnz() == 0)
 			return 0;
 
@@ -236,32 +251,37 @@ namespace SparseRREF {
 	}
 
 	template <typename index_t>
-	inline int sparse_vec_add(snmod_vec<index_t>& vec, const snmod_vec<index_t>& src, const field_t& F) {
+	static inline int sparse_vec_add(snmod_vec<index_t>& vec, const snmod_vec<index_t>& src, const nmod_t& mod) {
+		return snmod_vec_add_mul(vec, src, 1, mod);
+	}
+
+	template <typename index_t>
+	static inline int sparse_vec_add(snmod_vec<index_t>& vec, const snmod_vec<index_t>& src, const field_t& F) {
 		return snmod_vec_add_mul(vec, src, 1, F);
 	}
 
 	template <typename index_t>
-	inline int sparse_vec_sub(snmod_vec<index_t>& vec, const snmod_vec<index_t>& src, const field_t& F) {
+	static inline int sparse_vec_sub(snmod_vec<index_t>& vec, const snmod_vec<index_t>& src, const field_t& F) {
 		return snmod_vec_add_mul(vec, src, F.get_prime() - 1, F);
 	}
 
 	template <typename index_t>
-	inline int sparse_vec_add_mul(snmod_vec<index_t>& vec, const snmod_vec<index_t>& src, const ulong a, const field_t& F) {
+	static inline int sparse_vec_add_mul(snmod_vec<index_t>& vec, const snmod_vec<index_t>& src, const ulong a, const field_t& F) {
 		return snmod_vec_add_mul(vec, src, a, F);
 	}
 
 	template <typename index_t>
-	inline int sparse_vec_add_mul(sfmpq_vec<index_t>& vec, const sfmpq_vec<index_t>& src, const rat_t& a, const field_t& F) {
+	static inline int sparse_vec_add_mul(sfmpq_vec<index_t>& vec, const sfmpq_vec<index_t>& src, const rat_t& a, const field_t& F) {
 		return sfmpq_vec_addsub_mul<index_t, true>(vec, src, a);
 	}
 
 	template <typename index_t>
-	inline int sparse_vec_sub_mul(snmod_vec<index_t>& vec, const snmod_vec<index_t>& src, const ulong a, const field_t& F) {
+	static inline int sparse_vec_sub_mul(snmod_vec<index_t>& vec, const snmod_vec<index_t>& src, const ulong a, const field_t& F) {
 		return snmod_vec_add_mul(vec, src, F.get_prime() - a, F);
 	}
 
 	template <typename index_t>
-	inline int sparse_vec_sub_mul(sfmpq_vec<index_t>& vec, const sfmpq_vec<index_t>& src, const rat_t& a, const field_t& F) {
+	static inline int sparse_vec_sub_mul(sfmpq_vec<index_t>& vec, const sfmpq_vec<index_t>& src, const rat_t& a, const field_t& F) {
 		return sfmpq_vec_addsub_mul<index_t, false>(vec, src, a);
 	}
 

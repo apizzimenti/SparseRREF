@@ -7,12 +7,6 @@
 #include "sparse_vec.h"
 
 namespace SparseRREF {
-	template <typename T>
-	using Table = std::vector<std::vector<T>>;
-
-	template <typename T>
-	using Lookup = std::vector<T>;
-
 	/**
 	 * @brief Arithmetic interface.
 	 * 
@@ -51,17 +45,23 @@ namespace SparseRREF {
 			inline T subtract(const T& a, const T& b) { return _nmod_sub(a, b, this->F.mod); }
 
 			inline T multiply(const T& a, const T& b) { return nmod_mul(a, b, this->F.mod); }
-			inline T multiply(const T& a, const T& b, const T& precomp) { return n_mulmod_shoup(a, b, precomp, this->F.get_prime()); }
+			inline T multiply(const T& a, const T& b, const T& precomp) { return n_mulmod_shoup(a, b, precomp, this->F.mod.n); }
 
-			inline T negate(const T& a) { return scalar_neg(a, this->F); }
-			inline T invert(const T& a) { return scalar_inv(a, this->F); }
+			inline T negate(const T& a) { return _nmod_sub(0, a, this->F.mod); }
+			inline T invert(const T& a) { return nmod_inv(a, this->F.mod); }
 
 			inline void vectorRescale(sparse_vec<T,index_t>& u, const T& a) {
-				sparse_vec_rescale(u, a, this->F);
+				if (a == 1) return;
+				else {
+					T precomp = n_mulmod_precomp_shoup(a, this->F.mod.n);
+					for (size_t i = 0; i < u.nnz(); i++) {
+						u.entries[i] = multiply(a, u.entries[i], precomp);
+					}
+				}
 			}
 
 			inline void vectorAdd(sparse_vec<T,index_t>& u, sparse_vec<T,index_t>& v) {
-				sparse_vec_add(u, v, this->F);
+				sparse_vec_add(u, v, this->F.mod);
 			}
 
 			inline int vectorSubtractAndMultiply(
@@ -69,7 +69,7 @@ namespace SparseRREF {
 				sparse_vec<T,index_t>& Y,
 				const T& a
 			) {
-				return snmod_vec_add_mul(X, Y, this->negate(a), this->F);
+				return snmod_vec_add_mul(X, Y, negate(a), this->F.mod);
 			}
 	};
 }

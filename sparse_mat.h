@@ -2916,7 +2916,14 @@ namespace SparseRREF {
 		schur_helper_buffer<T, index_t>& g_helper,
 		Arithmetic<T,index_t>* arithmetic
 	) {
-		auto pivots = sparse_mat_rref_forward<T,index_t>(sparse_mat_subview<T,index_t>(mat), F, opt, g_helper, arithmetic);
+		auto pivots = sparse_mat_rref_forward<T,index_t>(
+			sparse_mat_subview<T,index_t>(mat),
+			F,
+			opt,
+			g_helper,
+			arithmetic
+		);
+
 		if (opt->shrink_memory) {
 			opt->pool.detach_loop(0, mat.nrow, [&](auto i) {
 				mat[i].reserve(mat[i].nnz());
@@ -2939,6 +2946,7 @@ namespace SparseRREF {
 	}
 
 	/**
+	 * @overload
 	 * @brief Computes the pivot columns of `mat`. Base implementation.
 	 */
 	template <typename T, typename index_t>
@@ -2949,7 +2957,7 @@ namespace SparseRREF {
 		schur_helper_buffer<T, index_t>& g_helper
 	) {
 		FLINT<T,index_t> math(F);
-		return sparse_mat_rref(math, F, opt, g_helper, &math);
+		return sparse_mat_rref<T,index_t>(mat, F, opt, g_helper, &math);
 	}
 
 	/**
