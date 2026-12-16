@@ -1071,7 +1071,7 @@ namespace SparseRREF {
 
 			added = 0;
 			removed = 0;
-
+			
 			if constexpr (std::is_same_v<T, ulong>) {
 				e_pr = n_mulmod_precomp_shoup(entry, pp);
 			}
