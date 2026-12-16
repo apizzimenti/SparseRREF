@@ -392,7 +392,7 @@ namespace SparseRREF {
 	};
 
 	template <typename T, typename index_t>
-	pivot_transpose_t<index_t> build_pivot_transpose(
+	static pivot_transpose_t<index_t> build_pivot_transpose(
 		const sparse_mat<T, index_t>& mat,
 		const std::vector<pivot_t<index_t>>& pivots,
 		thread_pool& pool
@@ -528,7 +528,7 @@ namespace SparseRREF {
 	// lower solver : ordering = 1
 	// tranmat in this version is precomputed
 	template <typename T, typename index_t>
-	void triangular_solver(
+	static void triangular_solver(
 		sparse_mat<T, index_t>& mat,
 		const pivot_transpose_t<index_t>& tranmat,
 		const std::vector<pivot_t<index_t>>& pivots,
@@ -668,7 +668,7 @@ namespace SparseRREF {
 	
 	// in this version, we compute the transpose inside
 	template <typename T, typename index_t>
-	void triangular_solver(
+	static void triangular_solver(
 		sparse_mat<T, index_t>& mat,
 		const std::vector<pivot_t<index_t>>& pivots,
 		const field_t& F,
@@ -686,7 +686,7 @@ namespace SparseRREF {
 	}
 
 	template <typename T, typename index_t>
-	void triangular_solver(
+	static void triangular_solver(
 		sparse_mat<T, index_t>& mat,
 		std::vector<std::vector<pivot_t<index_t>>>& pivots,
 		const field_t& F,
@@ -1058,7 +1058,7 @@ namespace SparseRREF {
 	// would be inserted into and erased from the set twice, which desynchronises its count
 	template <typename T, typename index_t, typename Filter = no_pivot_filter>
 		requires (!std::is_same_v<T, bool>)
-	void schur_complete(
+	static void schur_complete(
 		sparse_mat<T, index_t>& mat,
 		size_t k,
 		const std::vector<pivot_t<index_t>>& pivots,
@@ -1171,7 +1171,7 @@ namespace SparseRREF {
 
 	// tempvec is of useless, only nonzero_c is used
 	template <typename index_t>
-	void schur_complete(
+	static void schur_complete(
 		sparse_mat<bool, index_t>& mat,
 		size_t k,
 		const std::vector<pivot_t<index_t>>& pivots,
@@ -1207,7 +1207,7 @@ namespace SparseRREF {
 
 	// the buffered strategy: a histogram of the row rejects an absent pivot column with one array read
 	template <typename T, typename index_t, size_t buffer_bit>
-	void schur_complete_buffer(
+	static inline void schur_complete_buffer(
 		sparse_mat<T, index_t>& mat,
 		size_t k,
 		const std::vector<pivot_t<index_t>>& pivots,
@@ -1227,7 +1227,7 @@ namespace SparseRREF {
 	// row the set test is answered by the cache anyway, and below that the histogram of the buffered
 	// strategy rejects most pivot columns without touching the set.
 	template <typename T, typename index_t>
-	auto schur_strategy(const double density) {
+	static auto schur_strategy(const double density) {
 		using func_t = void (*)(sparse_mat<T, index_t>&, size_t, const std::vector<pivot_t<index_t>>&,
 			const field_t&, schur_helper<T, index_t>&);
 		if (100 * density > 0.01)
@@ -1254,7 +1254,7 @@ namespace SparseRREF {
 	// mark array instead of an unordered_set. Same batches, same order, same Schur updates:
 	// the result is identical.
 	template <typename T, typename index_t>
-	void triangular_solver_2_rec(
+	static void triangular_solver_2_rec(
 		sparse_mat<T, index_t>& mat,
 		const pivot_transpose_t<index_t>& tranmat,
 		const std::vector<pivot_t<index_t>>& all_pivots,
@@ -1380,7 +1380,7 @@ namespace SparseRREF {
 	}
 
 	template <typename T, typename index_t>
-	void triangular_solver_2(
+	static void triangular_solver_2(
 		sparse_mat<T, index_t>& mat,
 		std::vector<pivot_t<index_t>>& pivots,
 		const field_t& F,
@@ -1429,7 +1429,7 @@ namespace SparseRREF {
 	}
 
 	template <typename T, typename index_t>
-	void triangular_solver_2(
+	static void triangular_solver_2(
 		sparse_mat<T, index_t>& mat,
 		std::vector<pivot_t<index_t>>& pivots,
 		const field_t& F,
@@ -1440,7 +1440,7 @@ namespace SparseRREF {
 	}
 
 	template <typename T, typename index_t>
-	void triangular_solver_2(
+	static void triangular_solver_2(
 		sparse_mat<T, index_t>& mat,
 		const std::vector<std::vector<pivot_t<index_t>>>& pivots,
 		const field_t& F,
@@ -1458,7 +1458,7 @@ namespace SparseRREF {
 	}
 
 	template <typename T, typename index_t>
-	void triangular_solver_2(
+	static void triangular_solver_2(
 		sparse_mat<T, index_t>& mat,
 		const std::vector<std::vector<pivot_t<index_t>>>& pivots,
 		const field_t& F,
@@ -1693,7 +1693,7 @@ namespace SparseRREF {
 	 * @brief Base implementation.
 	 */
 	template <typename T, typename index_t>
-	std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref_forward(
+	static std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref_forward(
 		sparse_mat_subview<T, index_t> submat,
 		const field_t& F,
 		rref_option_t opt,
@@ -2093,7 +2093,7 @@ namespace SparseRREF {
 	 * 	to the base implementation.
 	 */
 	template <typename T, typename index_t>
-	std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref_forward(
+	static std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref_forward(
 		sparse_mat_subview<T, index_t> submat,
 		const field_t& F,
 		rref_option_t opt
@@ -2108,7 +2108,7 @@ namespace SparseRREF {
 	 * @brief Creates a submatrix view then dispatches to the base implementation.
 	 */
 	template <typename T, typename index_t>
-	auto sparse_mat_rref_forward(
+	static auto sparse_mat_rref_forward(
 		sparse_mat<T, index_t>& mat,
 		const field_t& F,
 		rref_option_t opt,
@@ -2122,7 +2122,7 @@ namespace SparseRREF {
 	 * @brief Creates a submatrix view, then dispatches to another overload.
 	 */
 	template <typename T, typename index_t>
-	auto sparse_mat_rref_forward(
+	static auto sparse_mat_rref_forward(
 		sparse_mat<T, index_t>& mat,
 		const field_t& F,
 		rref_option_t opt
@@ -2134,7 +2134,7 @@ namespace SparseRREF {
 	 * @brief Computes the pivot columns of `mat`. Base implementation.
 	 */
 	template <typename T, typename index_t>
-	std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref(
+	static std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref(
 		sparse_mat<T, index_t>& mat,
 		const field_t& F,
 		rref_option_t opt,
@@ -2153,8 +2153,10 @@ namespace SparseRREF {
 			return pivots;
 
 		if (opt->is_back_sub) {
-			if (opt->verbose)
-				progress_message(opt, "\n>> Reverse solving: \n");
+			#ifndef NDEBUG
+				if (opt->verbose)
+					progress_message(opt, "\n>> Reverse solving: \n");
+			#endif
 			// triangular_solver(mat, pivots, F, opt, -1);
 			// triangular_solver_2(mat, pivots, F, opt)
 			triangular_solver_2(mat, pivots, F, opt, g_helper);
@@ -2169,7 +2171,7 @@ namespace SparseRREF {
 	 * 	then dispatches to the base implementation.
 	 */
 	template <typename T, typename index_t>
-	std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref(
+	static std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref(
 		sparse_mat<T, index_t>& mat,
 		const field_t& F,
 		rref_option_t opt
