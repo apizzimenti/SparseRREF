@@ -1066,8 +1066,8 @@ namespace SparseRREF {
 			// remove_list.clear();
 
 			// Preallocate space in the vectors, then re-size them later.
-			add_list.reserve(mat[r]._nnz);
-			remove_list.reserve(mat[r]._nnz);
+			add_list.resize(mat[r]._nnz);
+			remove_list.resize(mat[r]._nnz);
 
 			added = 0;
 			removed = 0;
@@ -1077,7 +1077,9 @@ namespace SparseRREF {
 			}
 
 			for (const auto& [ind, val] : mat[r]) {
+
 				bool old_c = tmpvec[ind] == 0;
+
 				if constexpr (std::is_same_v<T, ulong>) {
 					tmpvec[ind] = _nmod_sub(tmpvec[ind],
 						n_mulmod_shoup(entry, val, e_pr, pp), F.mod);
@@ -1107,8 +1109,8 @@ namespace SparseRREF {
 			}
 
 			// Re-size the vectors here.
-			add_list.erase(add_list.begin()+added, add_list.end());
-			remove_list.erase(remove_list.begin()+removed, remove_list.end());
+			add_list.resize(added);
+			remove_list.resize(removed);
 
 			for (auto ind : add_list) {
 				nonzero_c.insert(ind);
