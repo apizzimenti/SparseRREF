@@ -1055,13 +1055,22 @@ namespace SparseRREF {
 
 		ulong e_pr;
 		auto pp = F.get_prime();
+
+		size_t added, removed;
+
 		for (const auto& [r, c] : pivots) {
-			if (filter.absent(c) || !nonzero_c.test(c))
-				continue;
+			if (filter.absent(c) || !nonzero_c.test(c)) continue;
 
 			T entry = tmpvec[c];
-			add_list.clear();
-			remove_list.clear();
+			// add_list.clear();
+			// remove_list.clear();
+
+			// Preallocate space in the vectors, then re-size them later.
+			add_list.reserve(mat[r]._nnz);
+			remove_list.reserve(mat[r]._nnz);
+
+			added = 0;
+			removed = 0;
 
 			if constexpr (std::is_same_v<T, ulong>) {
 				e_pr = n_mulmod_precomp_shoup(entry, pp);
@@ -1072,22 +1081,34 @@ namespace SparseRREF {
 				if constexpr (std::is_same_v<T, ulong>) {
 					tmpvec[ind] = _nmod_sub(tmpvec[ind],
 						n_mulmod_shoup(entry, val, e_pr, pp), F.mod);
-				}
-				else if constexpr (std::is_same_v<T, rat_t>) {
+				} else if constexpr (std::is_same_v<T, rat_t>) {
 					tmpvec[ind] -= entry * val;
-				}
-				else {
+				} else {
 					tmpvec[ind] = scalar_sub(tmpvec[ind], scalar_mul(entry, val, F), F);
 				}
 
 				if (tmpvec[ind] == 0) {
-					remove_list.push_back(ind);
+					remove_list[removed] = ind;
+					removed++;
+				} else {
+					if (old_c) {
+						add_list[added] = ind;
+						added++;
+					}
 				}
-				else {
-					if (old_c)
-						add_list.push_back(ind);
-				}
+
+				// if (tmpvec[ind] == 0) 
+				// 	remove_list.push_back(ind);
+				// }
+				// else {
+				// 	if (old_c)
+				// 		add_list.push_back(ind);
+				// }
 			}
+
+			// Re-size the vectors here.
+			add_list.erase(add_list.begin()+added, add_list.end());
+			remove_list.erase(remove_list.begin()+removed, remove_list.end());
 
 			for (auto ind : add_list) {
 				nonzero_c.insert(ind);
@@ -1104,6 +1125,7 @@ namespace SparseRREF {
 		if (mat[k].alloc() < nnz) {
 			mat[k].reserve(nnz, false);
 		}
+
 		mat[k].resize(nnz);
 		nonzero_c.nonzero_and_clear(mat[k].indices, tmpvec, mat[k].entries);
 	}
