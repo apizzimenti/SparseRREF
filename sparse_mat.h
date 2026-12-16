@@ -1081,8 +1081,18 @@ namespace SparseRREF {
 				bool old_c = tmpvec[ind] == 0;
 
 				if constexpr (std::is_same_v<T, ulong>) {
-					tmpvec[ind] = _nmod_sub(tmpvec[ind],
-						n_mulmod_shoup(entry, val, e_pr, pp), F.mod);
+
+					// A good chunk of time is spent just in this operation.
+					// Perhaps pre-defining arithmetic tables makes this a smidge
+					// faster.
+					#if defined(_SPARSERREF_PRECOMP_MATH)
+						#pragma message("Pre-defined multiplication tables found.")
+						tmpvec[ind] = _ADDITION[tmpvec[ind]][_NEGATION[_MULTIPLICATION[entry][val]]];
+					#else
+						tmpvec[ind] = _nmod_sub(tmpvec[ind], n_mulmod_shoup(entry, val, e_pr, pp), F.mod);
+					#endif
+
+
 				} else if constexpr (std::is_same_v<T, rat_t>) {
 					tmpvec[ind] -= entry * val;
 				} else {
