@@ -18,8 +18,11 @@ namespace SparseRREF {
 	// we assume that mat is canonical, i.e. each index is sorted
 	// and the result is also canonical
 	template <typename T, typename index_t>
-	size_t eliminate_row_with_one_nnz(sparse_mat_subview<T, index_t> mat, std::vector<index_t>& donelist,
-		rref_option_t opt) {
+	size_t eliminate_row_with_one_nnz(
+		sparse_mat_subview<T, index_t> mat,
+		std::vector<index_t>& donelist,
+		rref_option_t opt
+	) {
 		auto localcounter = 0;
 		std::unordered_map<size_t, index_t> pivlist;
 		bit_array collist(mat.ncol());
@@ -1590,7 +1593,9 @@ namespace SparseRREF {
 		auto& pool = opt->pool;
 		auto nthreads = pool.get_thread_count();
 
-		pool.detach_loop(0, mat.nrow, [&](auto i) { mat[i].compress(); });
+		if (opt->input_requires_compression) {
+			pool.detach_loop(0, mat.nrow, [&](auto i) { mat[i].compress(); });
+		}
 
 		// store the pivots that have been used
 		// sv is not used
@@ -1692,9 +1697,9 @@ namespace SparseRREF {
 			std::vector<pivot_t<index_t>> ps;
 
 			switch (method) {
-			case 1: ps = pivots_search_right(mat, leftrows, opt->col_weight); break;
-			case 3: ps = pivots_search_mutual(mat, tranmat_vec, leftcols, mutual_columns, pool); break;
-			default: ps = pivots_search(mat, tranmat_vec, leftrows, leftcols, opt->col_weight); break;
+				case 1: ps = pivots_search_right(mat, leftrows, opt->col_weight); break;
+				case 3: ps = pivots_search_mutual(mat, tranmat_vec, leftcols, mutual_columns, pool); break;
+				default: ps = pivots_search(mat, tranmat_vec, leftrows, leftcols, opt->col_weight); break;
 			}
 
 			if (ps.size() == 0)
@@ -1712,7 +1717,7 @@ namespace SparseRREF {
 				T scalar = scalar_inv(*mat.find(r, c), F);
 				sparse_vec_rescale(mat[r], scalar, F);
 				mat[r].reserve(mat[r].nnz());
-				});
+			});
 
 			size_t n_leftrows = 0;
 			for (size_t i = 0; i < leftrows.size(); i++) {
