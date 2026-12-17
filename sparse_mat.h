@@ -1165,8 +1165,12 @@ namespace SparseRREF {
 	// triangular. Solve U X = C from the leaves up, writing each changed row once.
 	// The pivot column need not be the first column in the stored row.
 	template <typename T, typename index_t>
-	void triangular_solver_2(sparse_mat<T, index_t>& mat, std::vector<pivot_t<index_t>>& pivots,
-		const field_t& F, rref_option_t opt) {
+	void triangular_solver_2(
+		sparse_mat<T, index_t>& mat,
+		std::vector<pivot_t<index_t>>& pivots,
+		const field_t& F,
+		rref_option_t opt
+	) {
 
 		const size_t rank = pivots.size();
 		if (rank == 0 || opt->abort)
@@ -1192,6 +1196,7 @@ namespace SparseRREF {
 					opt->abort = true; // Stop reconstruction before it uses unreduced rows.
 					return;
 				}
+
 				slot[c] = i;
 				size_t d = 0;
 				for (auto col : mat[r].index_span()) {
@@ -1308,45 +1313,57 @@ namespace SparseRREF {
 		const size_t printstep = opt->print_step > 0 ? size_t(opt->print_step) : 1;
 		size_t last = 0;
 		size_t nnz = opt->verbose ? mat.nnz() : 0;
+
 		for (size_t d = 1; d < levels.size() && !opt->abort; ++d) {
 			const auto& jobs = levels[d];
 			if (opt->verbose)
 				for (auto i : jobs)
 					nnz -= mat[pivots[i].r].nnz();
 
-			// A barrier makes all solved rows read-only for the next level.
-			if (threads == 1 || jobs.size() < threads) {
-				for (auto i : jobs) {
-					if (opt->abort)
-						break;
-					solve_row(i, 0);
-				}
+			constexpr int TTRATIO = TASK_THREAD_RATIO;
+
+			#pragma omp parallel for schedule(runtime) if(jobs.size() >= TTRATIO*omp_get_max_threads())
+			for (int i=0; i < jobs.size(); i++) {
+				auto tid = omp_get_thread_num();
+				solve_row(jobs[i], tid);
 			}
-			else {
-				pool.detach_blocks<size_t>(0, jobs.size(), [&](size_t begin, size_t end) {
-					const auto id = SparseRREF::thread_id();
-					for (size_t k = begin; k < end && !opt->abort; ++k)
-						solve_row(jobs[k], id);
-					}, threads * 8);
-				pool.wait();
-			}
+
+			// // A barrier makes all solved rows read-only for the next level.
+			// if (threads == 1 || jobs.size() < threads) {
+			// 	for (auto i : jobs) {
+			// 		if (opt->abort)
+			// 			break;
+			// 		solve_row(i, 0);
+			// 	}
+			// }
+			// else {
+			// 	pool.detach_blocks<size_t>(0, jobs.size(), [&](size_t begin, size_t end) {
+			// 		const auto id = SparseRREF::thread_id();
+			// 		for (size_t k = begin; k < end && !opt->abort; ++k)
+			// 			solve_row(jobs[k], id);
+			// 		}, threads * 8);
+			// 	pool.wait();
+			// }
 
 			if (!opt->verbose || opt->abort)
 				continue;
 			for (auto i : jobs)
 				nnz += mat[pivots[i].r].nnz();
 			done += jobs.size();
-			if (done - last >= printstep || done == rank) {
-				const auto now = SparseRREF::clocknow();
-				progress(opt, "Row")
-					.add("%*zu/%zu", num_digits(rank), done, rank)
-					.add("  nnz: %zu", nnz)
-					.add("  density: %8.6g%%", density_percent(nnz, mat.nrow, mat.ncol))
-					.add("  speed: %6.6g row/s", rate_per_second(done - last, SparseRREF::usedtime(start, now)))
-					.add("    ");
-				last = done;
-				start = now;
-			}
+
+			#ifndef NDEBUG
+				if (done - last >= printstep || done == rank) {
+					const auto now = SparseRREF::clocknow();
+					progress(opt, "Row")
+						.add("%*zu/%zu", num_digits(rank), done, rank)
+						.add("  nnz: %zu", nnz)
+						.add("  density: %8.6g%%", density_percent(nnz, mat.nrow, mat.ncol))
+						.add("  speed: %6.6g row/s", rate_per_second(done - last, SparseRREF::usedtime(start, now)))
+						.add("    ");
+					last = done;
+					start = now;
+				}
+			#endif
 		}
 		if (last)
 			progress_end(opt);
@@ -1595,6 +1612,7 @@ namespace SparseRREF {
 
 		if (opt->input_requires_compression) {
 			pool.detach_loop(0, mat.nrow, [&](auto i) { mat[i].compress(); });
+			pool.wait();
 		}
 
 		// store the pivots that have been used
@@ -1602,8 +1620,6 @@ namespace SparseRREF {
 		std::vector<index_t> rowpivs(mat.nrow, sv);
 		std::vector<std::vector<pivot_t<index_t>>> pivots;
 		std::vector<pivot_t<index_t>> n_pivots;
-
-		pool.wait();
 
 		size_t now_nnz = mat.nnz();
 		double density = (double)now_nnz / (mat.nrow * mat.ncol);
@@ -1712,12 +1728,21 @@ namespace SparseRREF {
 			}
 			pivots.push_back(n_pivots);
 
-			pool.detach_loop(0, n_pivots.size(), [&](size_t i) {
-				auto [r, c] = n_pivots[i];
+
+			// pool.detach_loop(0, n_pivots.size(), [&](size_t i) {
+			// 	auto [r, c] = n_pivots[i];
+			// 	T scalar = scalar_inv(*mat.find(r, c), F);
+			// 	sparse_vec_rescale(mat[r], scalar, F);
+			// 	mat[r].reserve(mat[r].nnz());
+			// });
+
+			#pragma omp parallel for schedule(runtime)
+			for (int i=0; i < n_pivots.size(); i++) {
+				const auto& [r, c] = n_pivots[i];
 				T scalar = scalar_inv(*mat.find(r, c), F);
 				sparse_vec_rescale(mat[r], scalar, F);
 				mat[r].reserve(mat[r].nnz());
-			});
+			}
 
 			size_t n_leftrows = 0;
 			for (size_t i = 0; i < leftrows.size(); i++) {
@@ -1732,10 +1757,12 @@ namespace SparseRREF {
 				n_leftrows++;
 			}
 			leftrows.resize(n_leftrows);
-			pool.wait();
 
-			if (opt->abort)
-				return pivots;
+			// pool.wait();
+
+
+			if (opt->abort) return pivots;
+
 
 			auto print_info = [&](size_t kk, size_t x, bool& print_once, double& oldpr) {
 				double pr = kk + (1.0 * ps.size() * x) / leftrows.size();
@@ -1760,45 +1787,57 @@ namespace SparseRREF {
 
 			if (method == 1) {
 				std::atomic<size_t> done_count = 0;
-				pool.detach_blocks<size_t>(0, leftrows.size(), [&](const size_t s, const size_t e) {
-					auto id = thread_id();
-					schur_helper<T, index_t> helper(g_helper, id);
-					for (size_t i = s; i < e; i++) {
-						schur_complete_func(mat, leftrows[i], n_pivots, F, helper);
-						done_count++;
-						if (opt->abort)
-							break;
-					}
-					}, (leftrows.size() < 20 * nthreads ? 0 : leftrows.size() / 10));
 
-				// remove used cols
-				size_t localcount = 0;
-				tmp_set.clear();
-				for (auto [r, c] : ps)
-					tmp_set.insert(c);
-				for (auto c : leftcols) {
-					if (!tmp_set.test(c)) {
-						leftcols[localcount] = c;
-						localcount++;
-					}
+				// Is this the loop we should be parallelizing? Probably.
+				#pragma omp parallel for schedule(runtime)
+				for (int t=0; t < leftrows.size(); t++) {
+					auto tid = omp_get_thread_num();
+					schur_helper<T,index_t> helper(g_helper, tid);
+
+					schur_complete_func(mat, leftrows[t], n_pivots, F, helper);
 				}
-				leftcols.resize(localcount);
 
-				bool print_once = true; // print at least once
+				// pool.detach_blocks<size_t>(0, leftrows.size(), [&](const size_t s, const size_t e) {
+				// 	auto id = thread_id();
+				// 	schur_helper<T, index_t> helper(g_helper, id);
+				// 	for (size_t i = s; i < e; i++) {
+				// 		schur_complete_func(mat, leftrows[i], n_pivots, F, helper);
+				// 		done_count++;
+				// 		if (opt->abort)
+				// 			break;
+				// 	}
+				// }, (leftrows.size() < 20 * nthreads ? 0 : leftrows.size() / 10));
 
-				localcount = 0;
-				while (done_count.load(std::memory_order_relaxed) < leftrows.size()) {
-					if (opt->abort) {
-						pool.purge();
-						pool.wait(); // the running tasks capture this frame's locals
-						return pivots;
+				#ifndef NDEBUG
+					// remove used cols
+					size_t localcount = 0;
+					tmp_set.clear();
+					for (auto [r, c] : ps)
+						tmp_set.insert(c);
+					for (auto c : leftcols) {
+						if (!tmp_set.test(c)) {
+							leftcols[localcount] = c;
+							localcount++;
+						}
 					}
+					leftcols.resize(localcount);
 
-					print_info(rank, done_count.load(std::memory_order_relaxed), print_once, oldpr);
-					// block until the pool makes progress instead of polling
-					pool.wait_for(progress_poll_interval);
-				}
-				pool.wait();
+					bool print_once = true; // print at least once
+
+					localcount = 0;
+					while (done_count.load(std::memory_order_relaxed) < leftrows.size()) {
+						if (opt->abort) {
+							pool.purge();
+							pool.wait(); // the running tasks capture this frame's locals
+							return pivots;
+						}
+
+						print_info(rank, done_count.load(std::memory_order_relaxed), print_once, oldpr);
+						// block until the pool makes progress instead of polling
+						pool.wait_for(progress_poll_interval);
+					}
+				#endif
+				// pool.wait();
 			}
 			else {
 				std::vector<std::atomic<int>> flags(leftrows.size());
@@ -1922,7 +1961,7 @@ namespace SparseRREF {
 		if (opt->shrink_memory) {
 			opt->pool.detach_loop(0, mat.nrow, [&](auto i) {
 				mat[i].reserve(mat[i].nnz());
-				});
+			});
 			opt->pool.wait();
 		}
 
