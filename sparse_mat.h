@@ -1365,8 +1365,10 @@ namespace SparseRREF {
 				}
 			#endif
 		}
-		if (last)
-			progress_end(opt);
+
+		#ifndef NDEBUG
+			if (last) progress_end(opt);
+		#endif
 	}
 
 	template <typename T, typename index_t>
@@ -1600,8 +1602,11 @@ namespace SparseRREF {
 	}
 
 	template <typename T, typename index_t>
-	std::vector<std::vector<pivot_t<index_t>>>
-		sparse_mat_rref_forward(sparse_mat_subview<T, index_t> submat, const field_t& F, rref_option_t opt) {
+	static std::vector<std::vector<pivot_t<index_t>>>
+		sparse_mat_rref_forward(
+			sparse_mat_subview<T, index_t> submat,
+			const field_t& F, rref_option_t opt
+		) {
 		// first canonicalize, sort and compress the matrix
 
 		sparse_mat<T, index_t>& mat = submat.get_mat();
@@ -2232,25 +2237,63 @@ namespace SparseRREF {
 		sparse_mat<T, index_t> K(M.ncol, M.ncol - rank);
 
 		auto nonpivs = perm_init((index_t)M.ncol);
-
-		for (auto [r, c] : pivots) {
-			K[c] = M[r];
-			*K[c].find(c) = (T)0;
-			K[c].canonicalize();
-			nonpivs[c] = sv;
-		}
-		std::erase_if(nonpivs, [](index_t i) { return i == sv; });
 		std::vector<index_t> nonpivs_ord(M.ncol, sv);
-		for (size_t i = 0; i < nonpivs.size(); i++)
-			nonpivs_ord[nonpivs[i]] = (index_t)i;
 
-		for (size_t i = 0; i < nonpivs.size(); i++) {
-			K[nonpivs[i]].push_back((index_t)i, m1);
-		}
+		
 
-		for (auto [r, c] : pivots) {
-			for (size_t j = 0; j < K[c].nnz(); j++)
-				K[c](j) = nonpivs_ord[K[c](j)];
+		// for (auto [r, c] : pivots) {
+		// 	K[c] = M[r];
+		// 	*K[c].find(c) = (T)0;
+		// 	K[c].canonicalize();
+		// 	nonpivs[c] = sv;
+		// }
+		// std::erase_if(nonpivs, [](index_t i) { return i == sv; });
+		// std::vector<index_t> nonpivs_ord(M.ncol, sv);
+		// for (size_t i = 0; i < nonpivs.size(); i++)
+		// 	nonpivs_ord[nonpivs[i]] = (index_t)i;
+
+		// for (size_t i = 0; i < nonpivs.size(); i++) {
+		// 	K[nonpivs[i]].push_back((index_t)i, m1);
+		// }
+
+		// for (auto [r, c] : pivots) {
+		// 	for (size_t j = 0; j < K[c].nnz(); j++)
+		// 		K[c](j) = nonpivs_ord[K[c](j)];
+		// }
+
+		#pragma omp parallel
+		{
+			#pragma omp for schedule(runtime)
+			for (int i=0; i < pivots.size(); i++) {
+				auto& r = pivots[i].r;
+				auto& c = pivots[i].c;
+
+				K[c] = M[r];
+				*K[c].find(c) = (T)0;
+				K[c].canonicalize();
+				nonpivs[c] = sv;
+			}
+
+			#pragma omp single
+			{
+				std::erase_if(nonpivs, [](index_t i) { return i == sv; });
+			}
+
+		
+			#pragma omp for schedule(runtime)
+			for (int i=0; i < nonpivs.size(); i++) {
+				nonpivs_ord[nonpivs[i]] = (index_t)i;
+				K[nonpivs[i]].push_back((index_t)i, m1);
+			}
+
+			#pragma omp for schedule(runtime)
+			for (int i=0; i < pivots.size(); i++) {
+				index_t r = pivots[i].r, c = pivots[i].c;
+
+				for (size_t j=0; j < K[c].nnz(); j++) {
+					K[c](j) = nonpivs_ord[K[c](j)];
+				}
+			}
 		}
 
 		return K;
