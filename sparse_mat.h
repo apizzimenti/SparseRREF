@@ -1165,11 +1165,12 @@ namespace SparseRREF {
 	// triangular. Solve U X = C from the leaves up, writing each changed row once.
 	// The pivot column need not be the first column in the stored row.
 	template <typename T, typename index_t>
-	void triangular_solver_2(
+	static void triangular_solver_2(
 		sparse_mat<T, index_t>& mat,
 		std::vector<pivot_t<index_t>>& pivots,
 		const field_t& F,
-		rref_option_t opt
+		rref_option_t opt,
+		schur_helper_buffer<T, index_t>& buffer
 	) {
 
 		const size_t rank = pivots.size();
@@ -1232,9 +1233,12 @@ namespace SparseRREF {
 
 		auto& pool = opt->pool;
 		const size_t threads = widest < pool.get_thread_count() ? 1 : pool.get_thread_count();
-		schur_helper_buffer<T, index_t> buffer(threads, free_cols.size());
+
+		// schur_helper_buffer<T, index_t> buffer(threads, free_cols.size());
+
 		const auto prime = F.get_prime();
 		constexpr bool binary = std::is_same_v<T, bool>;
+
 		auto solve_row = [&](size_t i, size_t id) {
 			const auto [r, c] = pivots[i];
 			auto& row = mat[r];
@@ -1372,19 +1376,37 @@ namespace SparseRREF {
 	}
 
 	template <typename T, typename index_t>
-	void triangular_solver_2(sparse_mat<T, index_t>& mat,
+	static inline void triangular_solver_2(
+		sparse_mat<T, index_t>& mat,
 		const std::vector<std::vector<pivot_t<index_t>>>& pivots,
-		const field_t& F, rref_option_t opt) {
-
+		const field_t& F,
+		rref_option_t opt,
+		schur_helper_buffer<T, index_t>& g_helper
+	) {
 		// The singleton preprocessing already eliminated all columns of batch zero.
-		if (pivots.size() < 2 || opt->abort)
-			return;
-		std::vector<pivot_t<index_t>> n_pivots;
-		for (size_t i = 1; i < pivots.size(); i++)
-			n_pivots.insert(n_pivots.end(), pivots[i].begin(), pivots[i].end());
+		if (pivots.size() < 2 || opt->abort) return;
 
-		triangular_solver_2(mat, n_pivots, F, opt);
+		std::vector<pivot_t<index_t>> n_pivots;
+
+		for (size_t i = 1; i < pivots.size(); i++) {
+			n_pivots.insert(n_pivots.end(), pivots[i].begin(), pivots[i].end());
+		}
+
+		triangular_solver_2(mat, n_pivots, F, opt, g_helper);
 	}
+
+
+	template <typename T, typename index_t>
+	static inline void triangular_solver_2(
+		sparse_mat<T, index_t>& mat,
+		const std::vector<std::vector<pivot_t<index_t>>>& pivots,
+		const field_t& F,
+		rref_option_t opt
+	) {
+		schur_helper_buffer<T, index_t> g_helper(opt->pool.get_thread_count(), mat.col);
+		triangular_solver_2(mat, pivots, F, opt, g_helper);
+	}
+
 
 	template <typename T, typename index_t>
 	std::vector<pivot_t<index_t>> sparse_mat_direct_rref_part(sparse_mat<T, index_t>& mat,
@@ -1605,7 +1627,9 @@ namespace SparseRREF {
 	static std::vector<std::vector<pivot_t<index_t>>>
 		sparse_mat_rref_forward(
 			sparse_mat_subview<T, index_t> submat,
-			const field_t& F, rref_option_t opt
+			const field_t& F,
+			rref_option_t opt,
+			schur_helper_buffer<T, index_t>& g_helper
 		) {
 		// first canonicalize, sort and compress the matrix
 
@@ -1630,8 +1654,7 @@ namespace SparseRREF {
 		double density = (double)now_nnz / (mat.nrow * mat.ncol);
 		auto schur_complete_func = schur_strategy<T, index_t>(density);
 
-		if (opt->abort)
-			return pivots;
+		if (opt->abort) return pivots;
 
 		// eliminate rows with only one non-zero entry
 		if (opt->eliminate_one_nnz) {
@@ -1650,13 +1673,16 @@ namespace SparseRREF {
 
 		// use a vector to label the left columns
 		std::vector<index_t> leftcols = perm_init((index_t)(mat.ncol));
+
+		// this is parallelizable, no?
+		#pragma omp parallel for schedule(static)
 		for (size_t i = 0; i < mat.nrow; i++) {
-			if (rowpivs[i] != sv)
-				leftcols[rowpivs[i]] = sv; // mark as used
+			if (rowpivs[i] != sv) leftcols[rowpivs[i]] = sv; // mark as used
 		}
+
 		std::erase_if(leftcols, [](index_t i) { return i == sv; });
 
-		schur_helper_buffer<T, index_t> g_helper(nthreads, mat.ncol);
+		// schur_helper_buffer<T, index_t> g_helper(nthreads, mat.ncol);
 
 		std::vector<size_t> leftrows;
 		leftrows.reserve(mat.nrow);
@@ -1666,11 +1692,14 @@ namespace SparseRREF {
 			}
 		);
 
+		// OPT: preprocessor directive to specify the method!
 		int method = opt->method;
 
 		// Only the right-only search can skip the per-thread transposes.
 		std::vector<sparse_mat<bool, index_t>> tranmat_vec;
 
+		// OPT: again can hopefully make things faster without having to do these
+		// checks
 		if (method != 1) {
 			tranmat_vec.resize(nthreads);
 			for (auto& tmat : tranmat_vec)
@@ -1712,11 +1741,14 @@ namespace SparseRREF {
 		bit_array tmp_set(mat.ncol);
 
 		auto rank = pivots[0].size();
+
 		while (rank < mat.ncol) {
 			auto start = clocknow();
 
 			std::vector<pivot_t<index_t>> ps;
 
+			// OPT: preprocessor directive could work wonders here, too? again,
+			// reducing the number of hot paths/runtime decisions
 			switch (method) {
 				case 1: ps = pivots_search_right(mat, leftrows, opt->col_weight); break;
 				case 3: ps = pivots_search_mutual(mat, tranmat_vec, leftcols, mutual_columns, pool); break;
@@ -1765,7 +1797,6 @@ namespace SparseRREF {
 
 			// pool.wait();
 
-
 			if (opt->abort) return pivots;
 
 
@@ -1790,6 +1821,7 @@ namespace SparseRREF {
 				}
 				};
 
+			// OPT: add a preprocessor directive here to shrink the executable?
 			if (method == 1) {
 				std::atomic<size_t> done_count = 0;
 
@@ -1946,22 +1978,36 @@ namespace SparseRREF {
 			rank += n_pivots.size();
 		}
 
-		if (opt->verbose)
-			progress_message(opt, "\n** Rank: %zu nnz: %zu\n", (size_t)rank, mat.nnz());
+		#ifndef NDEBUG
+			if (opt->verbose) progress_message(opt, "\n** Rank: %zu nnz: %zu\n", (size_t)rank, mat.nnz());
+		#endif
 
 		return pivots;
 	}
 
 	template <typename T, typename index_t>
-	auto sparse_mat_rref_forward(sparse_mat<T, index_t>& mat, const field_t& F, rref_option_t opt) {
-		return sparse_mat_rref_forward<T, index_t>(sparse_mat_subview<T, index_t>(mat), F, opt);
+	static inline auto sparse_mat_rref_forward(
+		sparse_mat<T, index_t>& mat,
+		const field_t& F,
+		rref_option_t opt
+	) {
+		schur_helper_buffer<T, index_t> g_helper(opt->pool.get_thread_count(), mat.ncol);
+		return sparse_mat_rref_forward<T, index_t>(sparse_mat_subview<T, index_t>(mat), F, opt, g_helper);
 	}
 
 	template <typename T, typename index_t>
-	std::vector<std::vector<pivot_t<index_t>>>
-		sparse_mat_rref(sparse_mat<T, index_t>& mat, const field_t& F, rref_option_t opt) {
-
-		auto pivots = sparse_mat_rref_forward(mat, F, opt);
+	static std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref(
+		sparse_mat<T, index_t>& mat,
+		const field_t& F,
+		rref_option_t opt,
+		schur_helper_buffer<T, index_t>& g_helper
+	) {
+		auto pivots = sparse_mat_rref_forward(
+			sparse_mat_subview<T,index_t>(mat),
+			F,
+			opt,
+			g_helper
+		);
 
 		if (opt->shrink_memory) {
 			opt->pool.detach_loop(0, mat.nrow, [&](auto i) {
@@ -1970,16 +2016,27 @@ namespace SparseRREF {
 			opt->pool.wait();
 		}
 
-		if (opt->abort)
-			return pivots;
+		if (opt->abort) return pivots;
 
 		if (opt->is_back_sub) {
-			if (opt->verbose)
-				progress_message(opt, "\n>> Reverse solving: \n");
-			triangular_solver_2(mat, pivots, F, opt);
+			#ifndef NDEBUG
+				if (opt->verbose) progress_message(opt, "\n>> Reverse solving: \n");
+			#endif
+
+			triangular_solver_2(mat, pivots, F, opt, g_helper);
 		}
 
 		return pivots;
+	}
+
+	template <typename T, typename index_t>
+	static inline std::vector<std::vector<pivot_t<index_t>>> sparse_mat_rref(
+		sparse_mat<T, index_t>& mat,
+		const field_t& F,
+		rref_option_t opt
+	) {
+		schur_helper_buffer<T, index_t> g_helper(opt->pool.get_thread_count(), mat.ncol);
+		sparse_mat_rref<T,index_t>(mat, F, opt, g_helper);
 	}
 
 	template <typename index_t>
@@ -1990,6 +2047,7 @@ namespace SparseRREF {
 		}
 		return d;
 	}
+
 
 	template <typename index_t>
 	int_t sparse_mat_height(const sparse_mat<rat_t, index_t>& mat) {
