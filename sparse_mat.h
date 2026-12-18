@@ -1362,7 +1362,8 @@ namespace SparseRREF {
 		#endif
 
 		auto& pool = opt->pool;
-		auto nthreads = pool.get_thread_count();
+		const int 	nthreads = pool.get_thread_count(),
+					TASKLIMIT = TTRATIO*nthreads;
 
 		if (opt->input_requires_compression) {
 			pool.detach_loop(0, mat.nrow, [&](auto i) { mat[i].compress(); });
@@ -1416,8 +1417,11 @@ namespace SparseRREF {
 		);
 
 		// OPT: preprocessor directive to specify the method!
-		#if defined(ATEAMS_DEFAULT_REDUCTION_METHOD)
-			constexpr int method = ATEAMS_DEFAULT_REDUCTION_METHOD;
+		#if defined(DEFAULT_REDUCTION_METHOD)
+			constexpr int method = DEFAULT_REDUCTION_METHOD;
+			#ifndef NDEBUG
+				#pragma message("Using pre-set reduction method.")
+			#endif
 		#else
 			int method = opt->method;
 		#endif
@@ -1472,8 +1476,6 @@ namespace SparseRREF {
 
 		auto rank = pivots[0].size();
 
-		bool n_pivotsParallel = true;
-
 		while (rank < mat.ncol) {
 			auto start = clocknow();
 
@@ -1504,9 +1506,7 @@ namespace SparseRREF {
 			// 	mat[r].reserve(mat[r].nnz());
 			// });
 
-			n_pivotsParallel = n_pivots.size() >= TTRATIO*nthreads;
-
-			#pragma omp parallel for schedule(runtime) if(n_pivotsParallel)
+			#pragma omp parallel for schedule(runtime) if(n_pivots.size() >= TASKLIMIT)
 			for (int i=0; i < n_pivots.size(); i++) {
 				const auto& [r, c] = n_pivots[i];
 				T scalar = scalar_inv(*mat.find(r, c), F);
@@ -1707,7 +1707,7 @@ namespace SparseRREF {
 			// it is very expansive to compute the transpose of the matrix
 			// so we only search the right columns
 			if (method == 2 && ps.size() < mat.ncol / 100) {
-				#ifndef ATEAMS_DEFAULT_REDUCTION_METHOD
+				#ifndef DEFAULT_REDUCTION_METHOD
 					method = 1;
 				#endif
 
