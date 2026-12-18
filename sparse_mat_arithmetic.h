@@ -183,7 +183,7 @@ namespace SparseRREF {
 		std::vector<size_t>& slot,
 		std::vector<index_t>& free_cols,
 		const size_t& rank
-	) {
+	) noexcept {
 		const auto [r, c] = pivots[i];
 		auto& row = mat[r];
 		auto& nz = buffer.nonzero_cs[id];

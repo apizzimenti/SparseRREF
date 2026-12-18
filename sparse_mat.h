@@ -870,6 +870,17 @@ namespace SparseRREF {
 		auto start = SparseRREF::clocknow();
 		std::vector<size_t> slot(mat.ncol, SIZE_MAX);
 
+		// Write the thread ratio, get the max number of threads, and then
+		// compute the number of tasks required to do things in parallel.
+		const int threads = opt->pool.get_thread_count();
+
+		#if defined(TASK_THREAD_RATIO)
+			constexpr int TTRATIO = TASK_THREAD_RATIO;
+			const int TASKLIMIT = TTRATIO*threads;
+		#else
+			const int TASKLIMIT = 4*threads;
+		#endif
+
 		// A reverse scan gives each row one plus the maximum level it reads.
 		// Level zero is already reduced. Mark only free columns used by these rows.
 		std::vector<std::vector<size_t>> levels(1);
@@ -915,6 +926,11 @@ namespace SparseRREF {
 		// Slots [0, rank) identify pivots. The rest index the dense accumulator
 		// in original column order, so the output needs no sorting.
 		std::vector<index_t> free_cols;
+
+		// Pre-allocate the space in `free_cols` once so push_back doesn't take
+		// as long when it has to resize.
+		free_cols.reserve(mat.ncol);
+
 		for (size_t c = 0; c < mat.ncol; ++c) {
 			if (slot[c] == rank) {
 				slot[c] = rank + free_cols.size();
@@ -1012,7 +1028,7 @@ namespace SparseRREF {
 		size_t 	last = 0,
 				nnz = opt->verbose ? mat.nnz() : 0;
 
-		for (size_t d = 1; d < levels.size() && !opt->abort; ++d) {
+		for (size_t d=1; d < levels.size() && !opt->abort; d++) {
 			const auto& jobs = levels[d];
 
 			#ifndef NDEBUG
@@ -1023,7 +1039,7 @@ namespace SparseRREF {
 
 			constexpr int TTRATIO = TASK_THREAD_RATIO;
 
-			#pragma omp parallel for schedule(runtime) if(jobs.size() >= TTRATIO*omp_get_max_threads())
+			#pragma omp parallel for schedule(runtime) if(jobs.size() >= TASKLIMIT)
 			for (int i=0; i < jobs.size(); i++) {
 				auto tid = omp_get_thread_num();
 				solve_row(jobs[i], tid, mat, F, pivots, buffer, slot, free_cols, rank);
@@ -1121,6 +1137,7 @@ namespace SparseRREF {
 		std::vector<pivot_t<index_t>> combined_pivots;
 		size_t nnz = 0;
 		size_t total_rank = 0;
+
 		for (auto& p : sub_pivots) {
 			combined_pivots.insert(combined_pivots.end(), p.begin(), p.end());
 			for (auto [r, c] : p) {
@@ -1445,9 +1462,11 @@ namespace SparseRREF {
 		}
 
 		// for printing
-		double oldpr = 0;
-		int bitlen_nnz = num_digits(now_nnz) + 1;
-		int bitlen_ncol = num_digits(mat.ncol);
+		#ifndef NDEBUG
+			double oldpr = 0;
+			int bitlen_nnz = num_digits(now_nnz) + 1;
+			int bitlen_ncol = num_digits(mat.ncol);
+		#endif
 
 		bit_array tmp_set(mat.ncol);
 
@@ -1498,12 +1517,13 @@ namespace SparseRREF {
 			size_t n_leftrows = 0;
 			for (size_t i = 0; i < leftrows.size(); i++) {
 				auto row = leftrows[i];
-				if (rowpivs[row] != sv)
-					continue;
+				if (rowpivs[row] != sv) continue;
+
 				if (mat[row].nnz() == 0) {
 					mat[row].clear();
 					continue;
 				}
+
 				leftrows[n_leftrows] = row;
 				n_leftrows++;
 			}
@@ -1535,8 +1555,7 @@ namespace SparseRREF {
 					}
 				};
 			#endif
-
-			// OPT: add a preprocessor directive here to shrink the executable?
+			
 			if (method == 1) {
 				std::atomic<size_t> done_count = 0;
 
@@ -1988,7 +2007,7 @@ namespace SparseRREF {
 	// The kernel is read off the RREF, not off the original matrix: the pivot
 	// submatrix must be fully diagonal
 	template <typename T, typename index_t>
-	inline sparse_mat<T, index_t> sparse_mat_rref_kernel(
+	static inline sparse_mat<T, index_t> sparse_mat_rref_kernel(
 		const sparse_mat<T, index_t>& M,
 		const std::vector<pivot_t<index_t>>& pivots,
 		const field_t& F,
@@ -1997,8 +2016,7 @@ namespace SparseRREF {
 
 		auto rank = pivots.size();
 
-		if (rank == M.ncol)
-			return sparse_mat<T, index_t>();
+		if (rank == M.ncol) return sparse_mat<T, index_t>();
 
 		// just a warning, the kernel is not correct if the backward substitution was skipped
 		if (!opt->is_back_sub) {
