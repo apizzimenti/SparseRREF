@@ -21,9 +21,9 @@ The code mainly depends on [FLINT](https://flintlib.org/) to support arithmetic,
 
 ### What to compute?
 
-The default is mutual search (`--method 3`). For a sparse matrix $M$, this computes its RREF $\Lambda$ up to row and column permutations. The matrix stays in its original row and column order. The pivots, a list of (row, col) pairs, specify the permutations. In pivot order, $\Lambda[\text{rows in pivots},\text{cols in pivots}]$ is the identity matrix after back substitution and upper triangular with `--no-backward-substitution`.
+The default is mutual search (`--method 0`). For a sparse matrix $M$, this computes its RREF $\Lambda$ up to row and column permutations. The matrix stays in its original row and column order. The pivots, a list of (row, col) pairs, specify the permutations. In pivot order, $\Lambda[\text{rows in pivots},\text{cols in pivots}]$ is the identity matrix after back substitution and upper triangular with `--no-backward-substitution`.
 
-Methods 0, 2 and 3 may choose different bases of the column space. The pivot list, reduced matrix and kernel basis can therefore change with the method. Use `--method 0` for the previous default (right and left search). Method 2 starts with method 0 and switches to method 1 when a batch contains fewer pivots than the number of columns divided by 100 (integer division).
+In mutual search, each eligible column chooses the shortest active row containing it. Each row chooses the eligible column with the fewest nonzeros, counting both active rows and earlier pivot rows that will participate in back substitution. Each batch contains only pairs that choose each other. Row ties use the row index. Column ties use the column weight and then the column index. Negative weights exclude a column from pivot selection.
 
 With `--method 1` and the default column weights, the pivot columns are the **leftmost** independent ones. This gives the standard RREF up to row permutation. In the C++ API, custom weights order eligible columns by weight, then column index. Negative weights exclude columns from pivot selection.
 
@@ -35,7 +35,9 @@ $$
 
 Each term in the sum estimates the work triggered by another pivot in the same batch. Ties favor shorter rows, then smaller row indices. Elimination proceeds from left to right within the batch.
 
-With `--method 3`, each eligible column chooses the shortest active row containing it. Each row chooses the eligible column with the fewest nonzeros, counting both active rows and earlier pivot rows that will participate in back substitution. Each batch contains only pairs that choose each other. Row ties use the row index. Column ties use the column weight and then the column index. Negative weights exclude a column from pivot selection.
+The two methods can choose different bases of the column space, so their pivot lists, reduced matrices and kernel bases may differ.
+
+When upgrading from v0.5.0 to v0.5.1, replace `--method 3` with `--method 0` or omit the option for mutual search. Method 1 is unchanged. The former right and left search (0) and hybrid search (2) have been removed.
 
 ### How to compile the code
 
@@ -71,7 +73,7 @@ Usage: SparseRREF [--help] [--version] [--output VAR]
                   [--no-backward-substitution]
                   input_file
 
-(exact) Sparse Reduced Row Echelon Form v0.5.0
+(exact) Sparse Reduced Row Echelon Form v0.5.1
 
 Positional arguments:
   input_file                       input file in the Matrix Market exchange formats (MTX),
@@ -83,10 +85,8 @@ Optional arguments:
   -o, --output                     output file in MTX format, or WXF when the input is WXF [default: "<input_file>.rref"]
   -k, --kernel                     output the kernel (null vectors)
   -m, --method                     method of RREF:
-                                   0: right and left search (permuted)
-                                   1: right search with recursive row costs (standard RREF up to row permutation)
-                                   2: hybrid of methods 0 and 1 (permuted)
-                                   3: mutual search using full column nnz (permuted) [default: 3]
+                                   0: mutual search using full column nnz (permuted)
+                                   1: right search with recursive row costs (standard RREF up to row permutation) [default: 0]
   -op, --output-pivots             output pivots
   -F, --field                      QQ: rational field
                                    Zp or Fp: Z/p for a prime p [default: "QQ"]
@@ -146,7 +146,7 @@ WXF has its own entry points in the header-only library, `sparse_mat_read_wxf` a
 
 #### Mathematica API
 
-The Mathematica package [SparseRREF.wl](SparseRREF.wl) calls the functions exported in [sprreflink.cpp](sprreflink.cpp). The default is `"Method" -> "Mutual"` (3). Use `"RightAndLeft"` (0) for the previous default, `"Right"` (1) for standard RREF up to row permutation, or `"Hybrid"` (2) for hybrid search.
+The Mathematica package [SparseRREF.wl](SparseRREF.wl) calls the functions exported in [sprreflink.cpp](sprreflink.cpp). The default is `"Method" -> "Mutual"` (0). Use `"Method" -> "Right"` (1) for standard RREF up to row permutation.
 
 Example usage:
 ```mathematica
@@ -173,7 +173,7 @@ SparseRREFLog[] (* every line, not only the last one shown in the cell *)
 (* integers mod p *)
 mat = SparseArray @ { {10, 0, 20}, {30, 40, 50} };
 p = 7;
-{rref, kernel} = SparseRREF[mat, Modulus -> p, "OutputMode" -> "RREF,Kernel", "Method" -> "Hybrid", "Threads" -> 0];
+{rref, kernel} = SparseRREF[mat, Modulus -> p, "OutputMode" -> "RREF,Kernel", "Method" -> "Mutual", "Threads" -> 0];
 
 (* the standard RREF: with the default weights the right search takes the leftmost columns *)
 rref = SparseRREF[mat, Modulus -> p, "Method" -> "Right"];
@@ -185,37 +185,29 @@ The rational entry points exchange the matrix with the kernel as WXF: the packag
 
 See comments in [SparseRREF.wl](SparseRREF.wl) for more details.
 
-### BenchMark
+### Benchmark
 
-We compare it with [Spasm](https://github.com/cbouilla/spasm). Platform and Configuration: 
+SparseRREF v0.5.1 was faster than the published v0.5.0 time on all seven matrices. The largest speedup was **3.60×** on `bs-3`, from 11.55 to 3.21 seconds.
 
-	CPU: AMD Ryzen 9 9950X
-	MEM: 32G + SWAP on PCIE5.0 SSD
-	OS: Arch Linux x86-64
-	Compiler: gcc version 16.2.1 20260810 (GCC)
-	FLINT: v3.6.0
-	SparseRREF: v0.4.2 (default method 0) and v0.5.0 (default method 3)
-	Prime number: 1073741827 ~ 2^30
-	Configuration: 
-	  - Spasm: Default configuration for Spasm, first spasm_echelonize and then spasm_rref
-	  - SparseRREF: -V -t 16 -F Zp -p 1073741827
+All times are in seconds. SparseRREF reports the time for forward elimination and back substitution, excluding file I/O. The v0.5.1 column gives the median of three runs per matrix. The earlier columns retain the published results, including a single run per matrix for v0.5.0.
 
-The first two test matrices come from https://hpac.imag.fr; bs comes from symbolic bootstrap, and ibp comes from IBPs of Feynman integrals:
+| Matrix   | (rows, columns, input nnz, rank)       | Spasm (echelonize + RREF)  |     v0.4.2 |     v0.5.0 |     v0.5.1 |
+| -------- | -------------------------------------- | -------------------------: | ---------: | ---------: | ---------: |
+| GL7d24   | (21074, 105054, 593892, 18549)         |                 8.5 + 28.0 |       1.67 |       0.58 |   **0.42** |
+| M0,6-D10 | (1274688, 616320, 5201280, 493432)     |                 42.8 + 5.4 |      34.39 |      28.61 |  **14.72** |
+| bs-1     | (202552, 64350, 11690309, 62130)       |                  2.9 + 0.6 |       0.40 |       0.47 |   **0.32** |
+| bs-2     | (709620, 732600, 48819232, 709620)     |                   too slow |      82.24 |      11.78 |   **4.62** |
+| bs-3     | (10011551, 2958306, 33896262, 2867955) |                312 + 182.4 |      17.22 |      11.55 |   **3.21** |
+| ibp-1    | (69153, 73316, 1117324, 58252)         |              1348 + 3734.4 |       1.90 |       1.02 |   **0.87** |
+| ibp-2    | (169323, 161970, 2801475, 135009)      |                   too slow |      10.60 |       4.94 |   **3.17** |
 
-| Matrix   | (#row, #col, #non-zero-values, rank)   | Spasm (echelonize + rref)    | SparseRREF v0.4.2 | SparseRREF v0.5.0 |
-| -------- | -------------------------------------- | ---------------------------- | ----------------: | ----------------: |
-| GL7d24   | (21074, 105054, 593892, 18549)         | 8.5s + 28.0s                 |             1.67s |         **0.58s** |
-| M0,6-D10 | (1274688, 616320, 5342400, 493432)     | 42.8s + 5.4s                 |            34.39s |        **28.61s** |
-| bs-1     | (202552, 64350, 11690309, 62130)       | 2.9s + 0.6s                  |         **0.40s** |             0.47s |
-| bs-2     | (709620, 732600, 48819232, 709620)     | too slow                     |            82.24s |        **11.78s** |
-| bs-3     | (10011551, 2958306, 33896262, 2867955) | 312s + 182.4s                |            17.22s |        **11.55s** |
-| ibp-1    | (69153, 73316, 1117324, 58252)         | 1348s + 3734.4s              |             1.90s |         **1.02s** |
-| ibp-2    | (169323, 161970, 2801475, 135009)      | too slow                     |            10.60s |         **4.94s** |
+The first two matrices come from [HPAC](https://hpac.imag.fr). The `bs` matrices come from symbolic bootstrap calculations and the `ibp` matrices from integration-by-parts reductions of Feynman integrals. The `M0,6-D10` file contains 5,342,400 entries, including 141,120 explicit zeros, leaving 5,201,280 nonzeros.
 
-In one run per matrix, v0.5.0 improved on the published v0.4.2 times for six of the seven matrices. The largest speedup was **6.98×** on `bs-2`.
+#### Test configuration
 
-Some Spasm runs are slow because there is not enough physical memory and it starts swapping. In most cases
-SparseRREF uses less memory than Spasm, since its result has fewer nonzero values.
+- The v0.5.1 tests ran on an AMD Ryzen 9 9950X with 32 GiB of RAM and swap on a PCIe 5.0 SSD, using Arch Linux x86-64 under WSL 2, GCC 16.2.1 (`-O3 -std=c++20`) and FLINT 3.6.0.
+- SparseRREF used `-V -t 16 -F Zp -p 1073741827` with each version's default pivot search. Version 0.4.2 used right and left search. Versions 0.5.0 and 0.5.1 used mutual search (methods 3 and 0, respectively).
+- [Spasm](https://github.com/cbouilla/spasm) used its default configuration with the same prime. The two numbers give the times for `spasm_echelonize` and `spasm_rref`. Some runs exceeded physical memory and used swap.
 
 ### TODO
 
