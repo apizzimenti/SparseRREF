@@ -12,6 +12,14 @@ namespace SparseRREF::helpers {
 		size_t owner = SIZE_MAX;
 	};
 
+		// A worker only needs a count and the minimum (row length, row index) per column.
+	template <typename index_t>
+	struct mutual_column_summary {
+		using count_t = std::conditional_t<(sizeof(index_t) <= 4), uint32_t, size_t>;
+		count_t nnz = 0;
+		std::pair<count_t, index_t> best{ std::numeric_limits<count_t>::max(), std::numeric_limits<index_t>::max() };
+	};
+
 	// For a pivot column, the rows holding a nonzero in it. Only the pivot columns are built:
 	// the pivot rows are counted into them over one split, then written in the same
 	// split. The counters are indexed by block, not by thread -- the pool may schedule the two
@@ -164,18 +172,15 @@ namespace SparseRREF::helpers {
 		size_t ncol = 0;
 		std::vector<T> cache_densed_mat;
 		std::vector<nonzero_cols> nonzero_cs;
-		std::vector<std::vector<index_t>> add_lists;
-		std::vector<std::vector<index_t>> remove_lists;
+		std::vector<std::vector<index_t>> pending;
 
 		// Default constructor so we don't have to initialize at first
 		schur_helper_buffer() = default;
 
-		schur_helper_buffer(size_t nthreads_, size_t ncol_) : nthreads(nthreads_), ncol(ncol_) {
-			cache_densed_mat = std::vector<T>(nthreads * ncol);
-			nonzero_cs = std::vector<nonzero_cols>(nthreads, nonzero_cols(ncol));
-			add_lists = std::vector<std::vector<index_t>>(nthreads);
-			remove_lists = std::vector<std::vector<index_t>>(nthreads);
-		}
+		schur_helper_buffer(size_t nthreads_, size_t ncol_)
+			: nthreads(nthreads_), ncol(ncol_), cache_densed_mat(nthreads * ncol),
+			  nonzero_cs(nthreads, nonzero_cols(ncol)), pending(nthreads) {}
+
 
 		void alloc(size_t nthreads_, size_t ncol_) {
 			nthreads = nthreads_;
@@ -183,8 +188,7 @@ namespace SparseRREF::helpers {
 
 			cache_densed_mat = std::vector<T>(nthreads * ncol);
 			nonzero_cs = std::vector<nonzero_cols>(nthreads, nonzero_cols(ncol));
-			add_lists = std::vector<std::vector<index_t>>(nthreads);
-			remove_lists = std::vector<std::vector<index_t>>(nthreads);
+			pending = std::vector<std::vector<index_t>>(nthreads);
 		}
 
 		~schur_helper_buffer() = default;
@@ -201,14 +205,12 @@ namespace SparseRREF::helpers {
 	struct schur_helper {
 		T* cache_densed_vec = nullptr;
 		nonzero_cols* nonzero_c = nullptr;
-		std::vector<index_t>* add_list = nullptr;
-		std::vector<index_t>* remove_list = nullptr;
+		std::vector<index_t>* pending = nullptr;
 
 		schur_helper(schur_helper_buffer<T, index_t>& buffer, size_t thread_id) {
 			cache_densed_vec = buffer.cache_densed_mat.data() + thread_id * buffer.ncol;
 			nonzero_c = &buffer.nonzero_cs[thread_id];
-			add_list = &buffer.add_lists[thread_id];
-			remove_list = &buffer.remove_lists[thread_id];
+			pending = &buffer.pending[thread_id];
 		}
 	};
 

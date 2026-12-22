@@ -286,36 +286,20 @@ namespace SparseRREF {
 		return pivots;
 	}
 
-	// Count earlier pivot rows too, since they will participate in back substitution.
-	struct mutual_pivot_column {
-		int64_t weight = 0;
-		size_t frozen_nnz = 0;
-		size_t nnz = 0;
-		size_t owner = SIZE_MAX;
-	};
-
-	// A worker only needs a count and the minimum (row length, row index) per column.
-	template <typename index_t>
-	struct mutual_column_summary {
-		using count_t = std::conditional_t<(sizeof(index_t) <= 4), uint32_t, size_t>;
-		count_t nnz = 0;
-		std::pair<count_t, index_t> best{ std::numeric_limits<count_t>::max(), std::numeric_limits<index_t>::max() };
-	};
-
 	template <typename T, typename index_t>
 	std::vector<pivot_t<index_t>> pivots_search_mutual(
 		const sparse_mat<T, index_t>& mat,
 		const std::vector<size_t>& leftrows,
 		const std::vector<index_t>& leftcols,
-		std::vector<mutual_pivot_column>& columns,
-		std::vector<std::vector<mutual_column_summary<index_t>>>& partial,
+		std::vector<helpers::mutual_pivot_column>& columns,
+		std::vector<std::vector<helpers::mutual_column_summary<index_t>>>& partial,
 		thread_pool& pool
 	) {
 
 		if (leftrows.empty() || leftcols.empty())
 			return {};
 
-		using count_t = typename mutual_column_summary<index_t>::count_t;
+		using count_t = typename helpers::mutual_column_summary<index_t>::count_t;
 		pool.detach_blocks<size_t>(0, leftrows.size(), [&](size_t start, size_t end) {
 			auto& local = partial[thread_id()];
 			for (size_t i = start; i < end; ++i) {
@@ -336,7 +320,7 @@ namespace SparseRREF {
 		pool.detach_blocks<size_t>(0, leftcols.size(), [&](size_t start, size_t end) {
 			for (size_t i = start; i < end; ++i) {
 				const auto c = leftcols[i];
-				mutual_column_summary<index_t> active;
+				helpers::mutual_column_summary<index_t> active;
 				for (auto& local : partial) {
 					auto& entry = local[c];
 					active.nnz += entry.nnz;
@@ -628,193 +612,6 @@ namespace SparseRREF {
 		triangular_solver(mat, n_pivots, F, opt, ordering);
 	}
 
-	// dot_product
-	template <typename T, typename index_t>
-	sparse_vec<T, index_t> sparse_mat_dot_sparse_vec(
-		const sparse_mat<T, index_t>& mat,
-		const sparse_vec<T, index_t>& vec, const field_t& F) {
-
-		sparse_vec<T, index_t> result;
-
-		if (vec.nnz() == 0 || mat.nnz() == 0)
-			return result;
-
-		T tmp;
-		for (size_t i = 0; i < mat.nrow; i++) {
-			tmp = sparse_vec_dot(mat[i], vec, F);
-			if (tmp != 0)
-				result.push_back(i, tmp);
-		}
-		return result;
-	}
-
-	template <typename T, typename index_t>
-	sparse_vec<T, index_t> sparse_mat_dot_dense_vec(
-		const sparse_mat<T, index_t>& mat, const T* vec, const field_t& F) {
-
-		sparse_vec<T, index_t> result;
-
-		if (mat.nnz() == 0)
-			return result;
-
-		T tmp = 0;
-		for (size_t i = 0; i < mat.nrow; i++) {
-			tmp = sparse_vec_dot_dense_vec(mat[i], vec, F);
-			if (tmp != 0)
-				result.push_back(i, tmp);
-		}
-		return result;
-	}
-
-	// A = B * C
-	template <typename T, typename index_t>
-	sparse_mat<T, index_t> sparse_mat_mul(
-		const sparse_mat<T, index_t>& B, const sparse_mat<T, index_t>& C,
-		const field_t& F, thread_pool* pool = nullptr) {
-
-		sparse_mat<T, index_t> A(B.nrow, C.ncol);
-		// Rational arithmetic pays for the pool at less work, but constructing every
-		// worker's dense scratch must also be justified by the estimated product count.
-		const size_t products = B.nnz() * (C.nrow ? C.nnz() / C.nrow : 0);
-		if (pool != nullptr) {
-			if constexpr (std::is_arithmetic_v<T>) {
-				if (products < mul_parallel_threshold * pool->get_thread_count())
-					pool = nullptr;
-			}
-			else {
-				const size_t workers = pool->get_thread_count();
-				const size_t scratch_work = A.ncol / mul_bignum_scratch_ratio
-					+ (A.ncol % mul_bignum_scratch_ratio != 0);
-				const size_t per_thread = std::max(mul_parallel_threshold_bignum, scratch_work);
-				// Division avoids overflow in per_thread * workers. One row cannot be shared.
-				if (B.nrow < 2 || workers < 2 || products / workers < per_thread)
-					pool = nullptr;
-			}
-		}
-
-		auto nthreads = 1;
-		if (pool)
-			nthreads = pool->get_thread_count();
-
-		dense_cache_t<T> cache_densed_mat(A.ncol * nthreads);
-		std::vector<nonzero_cols> nonzero_c(nthreads, nonzero_cols(A.ncol));
-
-		auto pp = F.get_prime();
-
-		auto method = [&](size_t id, size_t i) {
-			auto& therow = B[i];
-			if (therow.nnz() == 0)
-				return;
-			if (therow.nnz() == 1) {
-				A[i] = C[therow(0)];
-				sparse_vec_rescale(A[i], therow[0], F);
-				return;
-			}
-			auto cache_dense_vec = cache_densed_mat.data() + id * A.ncol;
-			// the set is empty here: nonzero_and_clear emptied it at the end of the row above
-			auto& nonzero_c_vec = nonzero_c[id];
-
-			T scalar = therow[0];
-			ulong e_pr;
-			if constexpr (std::is_same_v<T, ulong>) {
-				e_pr = n_mulmod_precomp_shoup(scalar, pp);
-			}
-			for (auto [ind, val] : C[therow(0)]) {
-				nonzero_c_vec.insert(ind);
-				if constexpr (std::is_same_v<T, ulong>) {
-					cache_dense_vec[ind] = n_mulmod_shoup(scalar, val, e_pr, pp);
-				}
-				else if constexpr (std::is_same_v<T, rat_t>) {
-					cache_dense_vec[ind] = scalar * val;
-				}
-			}
-
-			for (size_t j = 1; j < therow.nnz(); j++) {
-				scalar = therow[j];
-				if constexpr (std::is_same_v<T, ulong>) {
-					e_pr = n_mulmod_precomp_shoup(scalar, pp);
-				}
-				for (auto [ind, val] : C[therow(j)]) {
-					if (!nonzero_c_vec.test(ind)) {
-						nonzero_c_vec.insert(ind);
-						cache_dense_vec[ind] = 0;
-					}
-					if constexpr (std::is_same_v<T, ulong>) {
-						cache_dense_vec[ind] = _nmod_add(cache_dense_vec[ind],
-							n_mulmod_shoup(scalar, val, e_pr, pp), F.mod);
-					}
-					else if constexpr (std::is_same_v<T, rat_t>) {
-						cache_dense_vec[ind] += scalar * val;
-					}
-					if (cache_dense_vec[ind] == 0)
-						nonzero_c_vec.erase(ind);
-				}
-			}
-
-			const size_t nz = nonzero_c_vec.nnz();
-			A[i].reserve(nz);
-			A[i].resize(nz);
-			nonzero_c_vec.nonzero_and_clear(A[i].indices, cache_dense_vec, A[i].entries);
-			};
-
-		if (pool) {
-			// Keep fine balance on small products without enqueuing one task per row
-			// on huge matrices. Each task still writes only independent output rows.
-			size_t nblocks = (B.nrow < 20 * nthreads) ? 0 : B.nrow / 10;
-			if constexpr (!std::is_arithmetic_v<T>) {
-				const size_t balanced = size_t(nthreads) > B.nrow / 64 ? B.nrow : size_t(64) * nthreads;
-				nblocks = std::min<size_t>(B.nrow, std::max<size_t>(B.nrow / 10, balanced));
-			}
-			pool->detach_loop(0, B.nrow, [&](size_t i) {
-				method(SparseRREF::thread_id(), i);
-				}, nblocks);
-			pool->wait();
-		}
-		else {
-			for (size_t i = 0; i < B.nrow; i++)
-				method(0, i);
-		}
-
-		return A;
-	}
-
-	// a helper class to store the buffer for schur_complete
-	// it is used to avoid frequent memory allocation and deallocation
-	template <typename T, typename index_t>
-	struct schur_helper_buffer {
-		size_t nthreads = 0;
-		size_t ncol = 0;
-		std::vector<T> cache_densed_mat;
-		std::vector<nonzero_cols> nonzero_cs;
-		std::vector<std::vector<index_t>> pending;
-
-		schur_helper_buffer(size_t nthreads_, size_t ncol_)
-			: nthreads(nthreads_), ncol(ncol_), cache_densed_mat(nthreads * ncol),
-			  nonzero_cs(nthreads, nonzero_cols(ncol)), pending(nthreads) {}
-
-		~schur_helper_buffer() = default;
-		schur_helper_buffer(const schur_helper_buffer&) = delete;
-		schur_helper_buffer& operator=(const schur_helper_buffer&) = delete;
-		schur_helper_buffer(schur_helper_buffer&&) = default;
-		schur_helper_buffer& operator=(schur_helper_buffer&&) = default;
-	};
-
-	// define a helper struct to store temporary variables for single-threaded schur_complete
-	// pointers are used to avoid copying large data structures
-	// but do not manage the memory of the pointers directly, the caller should manage the memory of the pointers
-	template <typename T, typename index_t>
-	struct schur_helper {
-		T* cache_densed_vec = nullptr;
-		nonzero_cols* nonzero_c = nullptr;
-		std::vector<index_t>* pending = nullptr;
-
-		schur_helper(schur_helper_buffer<T, index_t>& buffer, size_t thread_id) {
-			cache_densed_vec = buffer.cache_densed_mat.data() + thread_id * buffer.ncol;
-			nonzero_c = &buffer.nonzero_cs[thread_id];
-			pending = &buffer.pending[thread_id];
-		}
-	};
-
 	// make sure nonzero_c and tmpvec are cleared before calling this function
 	// after this function, nonzero_c and tmpvec are also cleared
 	// the pivots must have distinct rows and distinct columns, none of them row k: a column given twice
@@ -856,11 +653,9 @@ namespace SparseRREF {
 				const bool was_zero = x == 0;
 				if constexpr (std::is_same_v<T, ulong>) {
 					x = _nmod_sub(x, n_mulmod_shoup(entry, val, e_pr, pp), F.mod);
-				}
-				else if constexpr (std::is_same_v<T, rat_t>) {
+				} else if constexpr (std::is_same_v<T, rat_t>) {
 					x -= entry * val;
-				}
-				else {
+				} else {
 					x = scalar_sub(x, scalar_mul(entry, val, F), F);
 				}
 				if (x == 0)
@@ -923,7 +718,7 @@ namespace SparseRREF {
 		const std::vector<pivot_t<index_t>>& pivots,
 		const std::vector<size_t>& order,
 		const field_t& F,
-		schur_helper<T, index_t>& helper
+		helpers::schur_helper<T, index_t>& helper
 	) {
 		const size_t first = order[pivots.front().c], end = first + pivots.size();
 
@@ -1274,9 +1069,9 @@ namespace SparseRREF {
 		const field_t& F,
 		const int& TASKLIMIT
 	) {
-		#pragma omp parallel for schedule(runtime) if(n_pivots.size() >= TASKLIMIT)
-		for (int i=0; i < n_pivots.size(); i++) {
-			const auto& [r, c] = n_pivots[i];
+		#pragma omp parallel for schedule(runtime) if(pivots.size() >= TASKLIMIT)
+		for (int i=0; i < pivots.size(); i++) {
+			const auto& [r, c] = pivots[i];
 			T scalar = scalar_inv(*mat.find(r, c), F);
 			sparse_vec_rescale(mat[r], scalar, F);
 			mat[r].reserve(mat[r].nnz());
@@ -1367,76 +1162,12 @@ namespace SparseRREF {
 		std::span<const std::vector<pivot_t<index_t>>> sub_pivots,
 		const field_t& F,
 		rref_option_t opt,
-		schur_helper_buffer<T, index_t>& g_helper,
+		helpers::schur_helper_buffer<T, index_t>& g_helper,
 		const std::vector<size_t>& order
 	) {
 
 		if (sub_pivots.size() <= 1)
 			return std::vector<pivot_t<index_t>>();
-
-		auto& pool = opt->pool;
-		auto nthreads = pool.get_thread_count();
-		
-		std::vector<pivot_t<index_t>> combined_pivots;
-		for (const auto& p : sub_pivots)
-			combined_pivots.insert(combined_pivots.end(), p.begin(), p.end());
-
-		std::vector<size_t> next(combined_pivots.size());
-		size_t first = 0;
-
-		for (const auto& pivs : sub_pivots) {
-			if (pivs.size() == 0)
-				continue;
-
-			normalize_pivots(mat, pivs, F, pool);
-			first += pivs.size();
-			pool.wait();
-			if (opt->abort)
-				return {};
-
-			// The group may start partway through the global pivot order.
-			const size_t end = order[pivs.back().c] + 1;
-			const size_t remaining = combined_pivots.size() - first;
-			pool.detach_blocks<size_t>(first, combined_pivots.size(), [&](const size_t s, const size_t e) {
-				auto id = SparseRREF::thread_id();
-				schur_helper<T, index_t> helper(g_helper, id);
-				for (size_t j = s; j < e; j++) {
-					if (opt->abort)
-						return;
-					if (next[j] < end)
-						next[j] = schur_complete_sparse(mat, combined_pivots[j].r, pivs, order, F, helper);
-				}
-				}, remaining < 20 * nthreads ? 0 : remaining / 10);
-
-			pool.wait();
-			if (opt->abort)
-				return {};
-		}
-
-		return combined_pivots;
-	}
-
-	template <typename T, typename index_t>
-	inline void triangular_solver_2(
-		sparse_mat<T, index_t>& mat,
-		const std::vector<std::vector<pivot_t<index_t>>>& pivots,
-		const field_t& F,
-		rref_option_t opt
-	) {
-		helpers::schur_helper_buffer<T, index_t> g_helper(opt->pool.get_thread_count(), mat.col);
-		triangular_solver_2(mat, pivots, F, opt, g_helper);
-	}
-
-
-	template <typename T, typename index_t>
-	std::vector<pivot_t<index_t>> sparse_mat_direct_rref_part(
-		sparse_mat<T, index_t>& mat,
-		const std::vector<std::vector<pivot_t<index_t>>>& sub_pivots,
-		const field_t& F,
-		rref_option_t opt,
-		helpers::schur_helper_buffer<T, index_t>& g_helper
-	) {
-		if (sub_pivots.size() <= 1) return std::vector<pivot_t<index_t>>();
 
 		auto& pool = opt->pool;
 		auto nthreads = pool.get_thread_count();
@@ -1481,12 +1212,24 @@ namespace SparseRREF {
 	}
 
 	template <typename T, typename index_t>
+	inline void triangular_solver_2(
+		sparse_mat<T, index_t>& mat,
+		const std::vector<std::vector<pivot_t<index_t>>>& pivots,
+		const field_t& F,
+		rref_option_t opt
+	) {
+		helpers::schur_helper_buffer<T, index_t> g_helper(opt->pool.get_thread_count(), mat.col);
+		triangular_solver_2(mat, pivots, F, opt, g_helper);
+	}
+
+
+	template <typename T, typename index_t>
 	std::vector<pivot_t<index_t>> sparse_mat_direct_rref_part(
 		sparse_mat<T, index_t>& mat,
 		const std::vector<std::vector<pivot_t<index_t>>>& sub_pivots,
 		const field_t& F,
 		rref_option_t opt,
-		schur_helper_buffer<T, index_t>& g_helper
+		helpers::schur_helper_buffer<T, index_t>& g_helper
 	) {
 		if (sub_pivots.size() <= 1)
 			return {};
@@ -1558,7 +1301,7 @@ namespace SparseRREF {
 			return;
 
 		const auto nthreads = pool.get_thread_count();
-		schur_helper_buffer<T, index_t> g_helper(nthreads, mat.ncol);
+		helpers::schur_helper_buffer<T, index_t> g_helper(nthreads, mat.ncol);
 		rref_progress info{ rank, opt->verbose ? mat.nnz() : 0, opt->verbose ? mat.alloc() : 0 };
 
 		for (size_t i = 1; i < pivots.size(); i++) {
@@ -1619,6 +1362,9 @@ namespace SparseRREF {
 		rref_option_t opt,
 		helpers::schur_helper_buffer<T, index_t>& g_helper
 	) {
+		sparse_mat<T, index_t>& mat = submat.get_mat();
+		constexpr index_t sv = index_sval<index_t>();
+		
 		#if defined(DEFAULT_REDUCTION_METHOD)
 			constexpr int method = DEFAULT_REDUCTION_METHOD;
 			constexpr bool mutual = method == 0;
@@ -1631,9 +1377,6 @@ namespace SparseRREF {
 
 			const bool mutual = opt->method == 0;
 		#endif
-
-		sparse_mat<T, index_t>& mat = submat.get_mat();
-		constexpr index_t sv = index_sval<index_t>();
 
 		#if defined(TASK_THREAD_RATIO)
 			constexpr int TTRATIO = TASK_THREAD_RATIO;
@@ -1682,8 +1425,8 @@ namespace SparseRREF {
 		std::vector<size_t> order(mat.ncol, SIZE_MAX);
 
 		std::vector<index_t> leftcols;
-		std::vector<mutual_pivot_column> columns;
-		std::vector<std::vector<mutual_column_summary<index_t>>> partial;
+		std::vector<helpers::mutual_pivot_column> columns;
+		std::vector<std::vector<helpers::mutual_column_summary<index_t>>> partial;
 
 		if (mutual && !leftrows.empty()) {
 			leftcols = perm_init(index_t(mat.ncol));
@@ -1699,8 +1442,11 @@ namespace SparseRREF {
 		}
 
 		auto rank = pivots.front().size();
-		rref_progress info{ rank, opt->verbose ? mat.nnz() : 0, opt->verbose ? mat.alloc() : 0 };
-		info.width = num_digits(initial_nnz) + 1;
+
+		#ifndef NDEBUG
+			rref_progress info{ rank, opt->verbose ? mat.nnz() : 0, opt->verbose ? mat.alloc() : 0 };
+			info.width = num_digits(initial_nnz) + 1;
+		#endif
 
 		while (rank < mat.ncol && !leftrows.empty()) {
 			auto ps = mutual
@@ -1735,6 +1481,7 @@ namespace SparseRREF {
 			normalize_pivots(mat, n_pivots, F, TASKLIMIT);
 
 			size_t n_leftrows = 0;
+
 			for (size_t i = 0; i < leftrows.size(); i++) {
 				auto row = leftrows[i];
 				if (rowpivs[row] != sv) continue;
@@ -1752,26 +1499,40 @@ namespace SparseRREF {
 			// pool.wait();
 
 			std::atomic<size_t> done = 0;
-			pool.detach_blocks<size_t>(0, leftrows.size(), [&](const size_t s, const size_t e) {
-				auto id = thread_id();
-				schur_helper<T, index_t> helper(g_helper, id);
-				for (size_t i = s; i < e; i++) {
-					if (opt->abort)
-						return;
-					const auto r = leftrows[i];
-					// Scan the shorter side. The heap follows new hits caused by fill-in.
-					if (mat[r].nnz() < n_pivots.size())
-						schur_complete_sparse(mat, r, n_pivots, order, F, helper);
-					else
-						schur_complete(mat, r, n_pivots, F, helper);
-				}
-				if (opt->verbose)
-					done.fetch_add(e - s, std::memory_order_relaxed);
-				}, (leftrows.size() < 20 * nthreads ? 0 : leftrows.size() / 10));
+			// pool.detach_blocks<size_t>(0, leftrows.size(), [&](const size_t s, const size_t e) {
+			// 	auto id = thread_id();
+			// 	helpers::schur_helper<T, index_t> helper(g_helper, id);
 
-			if (mutual) std::erase_if(leftcols, [&](index_t c) { return columns[c].owner != SIZE_MAX; });
+			// 	for (size_t i = s; i < e; i++) {
+			// 		if (opt->abort)
+			// 			return;
+			// 		const auto r = leftrows[i];
+			// 		// Scan the shorter side. The heap follows new hits caused by fill-in.
+			// 		if (mat[r].nnz() < n_pivots.size())
+			// 			schur_complete_sparse(mat, r, n_pivots, order, F, helper);
+			// 		else
+			// 			schur_complete(mat, r, n_pivots, F, helper);
+			// 	}
+			// 	if (opt->verbose)
+			// 		done.fetch_add(e - s, std::memory_order_relaxed);
+			// 	}, (leftrows.size() < 20 * nthreads ? 0 : leftrows.size() / 10));
 
-			wait_for_rref_rows(opt, done, leftrows.size(), rank, n_pivots.size(), mat, info);
+			#pragma omp parallel for schedule(runtime) if(leftrows.size() >= TASKLIMIT)
+			for (int i=0; i < leftrows.size(); i++) {
+				auto tid = omp_get_thread_num();
+				helpers::schur_helper<T, index_t> helper(g_helper, tid);
+
+				const auto r = leftrows[i];
+				// Scan the shorter side. The heap follows new hits caused by fill-in.
+				if (mat[r].nnz() < n_pivots.size()) schur_complete_sparse(mat, r, n_pivots, order, F, helper);
+				else schur_complete(mat, r, n_pivots, F, helper);
+			}
+
+			if constexpr (mutual) std::erase_if(leftcols, [&](index_t c) { return columns[c].owner != SIZE_MAX; });
+
+			#ifndef NDEBUG
+				wait_for_rref_rows(opt, done, leftrows.size(), rank, n_pivots.size(), mat, info);
+			#endif
 
 			if (opt->abort) return pivots;
 		}
