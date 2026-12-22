@@ -618,7 +618,7 @@ namespace SparseRREF {
 	// would be inserted into and erased from the set twice, which desynchronises its count
 	template <typename T, typename index_t, typename Filter = helpers::no_pivot_filter>
 	requires (!std::is_same_v<T, bool>)
-	void schur_complete(
+	static void schur_complete(
 		sparse_mat<T, index_t>& mat,
 		size_t k,
 		const std::vector<pivot_t<index_t>>& pivots,
